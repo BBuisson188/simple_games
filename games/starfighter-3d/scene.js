@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { createHoth } from "./hoth.js";
-import { GLTFLoader } from "./vendor/loaders/GLTFLoader.js";
+import { createJediFighter } from "./jedi-view.js";
 import { mergeVertices } from "./vendor/utils/BufferGeometryUtils.js";
 import { CHARGE_TIME, FIGHTER_POOL, FLEET_FIGHTER_POOL, TRENCH_FIGHTER_POOL } from "./patrol.js";
 import { createCarrierView } from "./carrier-view.js";
@@ -10,8 +10,6 @@ import { createRebelFighter } from "./rebel-view.js";
 import { createFleetBattle, createShipBreakup, createVerdantPlanet } from "./level-view.js";
 import { createTrench } from "./trench.js";
 import { createFighterWreck } from "./fighter-wreck.js";
-
-const MODEL = new URL("../../assets/starfighter-3d/kestrel.glb", import.meta.url).href;
 
 function seededRandom(seed) {
   return () => {
@@ -216,10 +214,34 @@ export function disposeFlightMaterials(scene) {
 }
 
 export async function loadPlayerFighter(variant) {
-  if (variant === "rebel") return createRebelFighter();
-  const fighter = (await new GLTFLoader().loadAsync(MODEL)).scene;
-  fighter.name = "Jedi Fighter";
-  return fighter;
+  return variant === "rebel" ? createRebelFighter() : createJediFighter();
+}
+
+// Same three lights in every stage. The lower sky color stands in for
+// reflected planet, snow or deck light without a reflection/shadow pass.
+const lighting = {
+  ironwake: {
+    sky: ["#b1d5ff", "#4a8eac", 1.48],
+    sun: ["#ffe0b3", 3.3, -84, 108, 136], rim: ["#76c7ff", 2.1, 89, 42, -105]
+  },
+  longbow: {
+    sky: ["#a7bfea", "#68516c", 1.45],
+    sun: ["#ffdbb2", 3.35, -115, 115, 86], rim: ["#88beff", 2.65, 74, 32, -124]
+  },
+  hoth: {
+    sky: ["#c5dcff", "#a6cbed", 1.72],
+    sun: ["#ffebd2", 3.1, -110, 72, -114], rim: ["#c6e1ff", 1.05, 84, 52, 76]
+  },
+  trench: {
+    sky: ["#aec4eb", "#756052", 1.52],
+    sun: ["#dbeaff", 2.9, -125, 92, 65], rim: ["#ffbd7a", 2.12, 84, 26, -108]
+  }
+};
+
+function directional([color, strength, x, y, z]) {
+  const light = new THREE.DirectionalLight(color, strength);
+  light.position.set(x, y, z);
+  return light;
 }
 
 export function createFlightScene(canvas, playerFighter, carrierVariant, tuningRate = 1) {
@@ -241,12 +263,8 @@ export function createFlightScene(canvas, playerFighter, carrierVariant, tuningR
   const ship = new THREE.Group();
   ship.add(playerFighter);
   scene.add(ship);
-  const ambient = new THREE.HemisphereLight("#aed2ff", "#51445e", 1.55);
-  const key = new THREE.DirectionalLight("#ffe5c2", 2.8);
-  key.position.set(-100, 145, 75);
-  const rim = new THREE.DirectionalLight("#80b5fc", 1.9);
-  rim.position.set(65, 25, -110);
-  scene.add(ambient, key, rim);
+  const { sky: fill, sun, rim } = lighting[carrierVariant] ?? lighting.ironwake;
+  scene.add(new THREE.HemisphereLight(...fill), directional(sun), directional(rim));
 
   const texture = glowTexture();
   const wreck = createFighterWreck(scene, ship, playerFighter, camera, texture);

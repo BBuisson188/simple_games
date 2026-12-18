@@ -19,6 +19,34 @@ const { createHoth, hothSnow } = await import("../games/starfighter-3d/hoth.js")
 const { Ray, Scene, Matrix4 } = await import(three);
 const { createFleetBattle, WINGMEN } = await import("../games/starfighter-3d/level-view.js");
 const { createRebelFighter } = await import("../games/starfighter-3d/rebel-view.js");
+const { loadPlayerFighter, disposeFlightMaterials } = await import("../games/starfighter-3d/scene.js");
+
+test("Jedi Fighter stays within the mobile budget and keeps the original weapon and boost positions", async () => {
+  const ship = await loadPlayerFighter("jedi");
+  assert.equal(ship.name, "Jedi Fighter");
+  const meshes = ship.children.filter(child => child.isMesh);
+  let triangles = 0;
+  const textures = new Set();
+  for (const { geometry, material } of meshes) {
+    const { position, uv } = geometry.attributes;
+    triangles += (geometry.index ?? position).count / 3;
+    assert.ok(position.array.every(Number.isFinite));
+    if (!material.map) continue;
+    assert.equal(uv.count, position.count);
+    assert.ok(uv.array.every(Number.isFinite));
+    textures.add(material.map);
+  }
+  assert.ok(meshes.length <= 10 && triangles > 0 && triangles <= 3000);
+  assert.equal(textures.size, 2);
+  for (const [suffix, side] of [["L", -1], ["R", 1]]) {
+    assert.deepEqual(ship.getObjectByName("Pulse_" + suffix).position.toArray(), [side * .48, .18, -4.23]);
+    assert.deepEqual(ship.getObjectByName("Thruster_" + suffix).position.toArray(), [side * 1.65, .065, 2.72]);
+  }
+  let disposals = 0;
+  for (const texture of textures) texture.addEventListener("dispose", () => disposals++);
+  disposeFlightMaterials(ship);
+  assert.equal(disposals, textures.size);
+});
 
 test("Rebel paint and engines fit the v99 mesh budget and preserve flight sockets", () => {
   const ship = createRebelFighter();

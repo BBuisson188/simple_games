@@ -1,10 +1,10 @@
 {
-  "version": "v100",
+  "version": "v101",
   "files": {
     "./": "ab9c6321ce6ca79acb6ec297c669d7a013bc3f436774e074094c1bbfff3deed7",
     "./index.html": "ab9c6321ce6ca79acb6ec297c669d7a013bc3f436774e074094c1bbfff3deed7",
     "./styles.css": "1260fa6ad2b888496b77c7ae8530a9411921403cb30734ef99a286d84dfb5ef6",
-    "./app.js": "45b8704c5f7fee808b633f8d942fae2c348ee0fad648bd6925c7d26c0e782866",
+    "./app.js": "20f5c5390c355f0dffc2f657ea706051b3d8363661a7995b04b1def5a05a5ad7",
     "./offline.js": "e1a78eecf3a680db345cf913b4c28fd8524890c0da2382a4c83775651deee3c5",
     "./manifest.json": "b514162eb3c3a3c8ca4a9f63d38e694fdb38b37eedf4581ba0e138dc9bb7d14d",
     "./reset.html": "01fa3fab871b389ef230a434a5a30c4399620cc61a19021d27c54d148f51a3a3",
@@ -34,7 +34,7 @@
     "./assets/menu/starfighter.jpg": "04714ba8bb8ba9880d3c996c045f9de8f6566d4cad3af5fcd92473b02045818d",
     "./assets/menu/pine-ridge-run.jpg": "3f7ac00cef4c09860b7ad93b388714b66923668052e6aee699fdeafc447e10ad",
     "./games/starfighter-3d/flight.js": "db8150ea7e8382ef0b23df6737fedc4f53ad91673ab285b59fffb12f6b160a60",
-    "./games/starfighter-3d/scene.js": "26402d7e47cf894b973627a056a613004cc06b930106f170be7a5d1377d2b150",
+    "./games/starfighter-3d/scene.js": "f9669564814515d624a71ba7c5686db6366348e6abaab4bd151e741575280d68",
     "./games/starfighter-3d/controls.js": "256cad4c3f4f44f6d82c448c33511a1d16f30ee8ecb30692368b2fead957fc00",
     "./games/starfighter-3d/maneuvers.js": "3c7f53d765d426d44c114789b0ca79d7b276e268e48f6db0886c6c2af5db774a",
     "./games/starfighter-3d/patrol.js": "01a4a771a3188702e2a8a88798694c119fbe572871d412f25e8cd620585071c7",
@@ -43,17 +43,16 @@
     "./games/starfighter-3d/craft-geometry.js": "e7dabeee68a92ebc69b776cbc6ac3c87a7f6c7fcf3fb9c531a57ceef7c33378d",
     "./games/starfighter-3d/fighter-view.js": "0921544c8ad3e901f19c9b2db3e55b2640607f505ef0bf2444275e4e6a8927b0",
     "./games/starfighter-3d/jump-view.js": "afc4abdb9d8e65a50248834b357627c2901456a87b0ed5dea662f025c5fd0e9e",
-    "./games/starfighter-3d/rebel-view.js": "a674884b62e2ab4fa8af686c472b0762abc967a987c18ac1d657167117901f91",
-    "./games/starfighter-3d/level-view.js": "88f79e12936c6769a6a0105536aa732e76410d9d84ca6d632b25dc3d73a12ba5",
+    "./games/starfighter-3d/rebel-view.js": "4b006a749b5b9c6ddfefa8407a24c959eb3c41589cdd709fdee5d79d6140e63e",
+    "./games/starfighter-3d/level-view.js": "08cdf9a8f1bab20883984d891f3752b7d7365912b7ea4c33327a2bdc7278839f",
     "./games/starfighter-3d/aftermath.js": "28d874ebcbd8db64fdaad7039287af3b2fa9e1a47fb6ec7939d09646cc5c2456",
     "./games/starfighter-3d/fighter-wreck.js": "d74497b4957faf142f96e85f3ab0e462eb47624561db11495f7039856644b5b5",
     "./games/starfighter-3d/hoth.js": "ec3fdf3c98005d98c6154ea6d02598c80d8b084a26ced45c20a132d5440ac0ba",
     "./games/starfighter-3d/trench.js": "35e2f30e60eec5fd57ec7c3274b6ecb61ccbf6ff84b6680260861a4dbe3f5609",
+    "./games/starfighter-3d/fighter-finish.js": "7036c56eaa48b2fa6d93026320851a8a14556b8a084613ba6751d037005de9d3",
+    "./games/starfighter-3d/jedi-view.js": "00e98aed43d6a8eeff53407dbb7a618f8cbad52e32dce9efb1e68cd5ab01a3bc",
     "./games/starfighter-3d/vendor/three.module.js": "104f56145899722094556490d787aae0617cc2fc3382f31df02d724ea1aee341",
     "./games/starfighter-3d/vendor/three.core.js": "613e370f76638fdef83926642bf256dc9615684922de1ce1f63a8583e5d78578",
-    "./games/starfighter-3d/vendor/loaders/GLTFLoader.js": "532ac726e120039acbcd6cf54328c57acbf7b438176afaa6951257126d11bff1",
-    "./games/starfighter-3d/vendor/utils/BufferGeometryUtils.js": "7bda2a8ba836b2bcf67cb938d4b9e1bb5d1b1bc616817103ed858c0b58296ce7",
-    "./games/starfighter-3d/vendor/utils/SkeletonUtils.js": "b1632a703206c3d830de9fcbe515696770d04b71a15ee6b50afa6d2c3298c86f",
-    "./assets/starfighter-3d/kestrel.glb": "b76b1b6c4abc32671a8f963ae73fcea29d62cc8b12df1c3a0df5c99c7db71926"
+    "./games/starfighter-3d/vendor/utils/BufferGeometryUtils.js": "7bda2a8ba836b2bcf67cb938d4b9e1bb5d1b1bc616817103ed858c0b58296ce7"
   }
 }

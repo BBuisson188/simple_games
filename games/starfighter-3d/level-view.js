@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { createCarrierView } from "./carrier-view.js";
 import { createBlastPool, splitArmor } from "./aftermath.js";
 import { armor, glow, loft, makeCraftBatch, plate } from "./craft-geometry.js";
+import { deltaWing } from "./jedi-view.js";
 
 const SCREEN = `varying vec2 pixel; void main(){pixel=position.xy;gl_Position=vec4(position.xy,0.0,1.0);}`;
 
@@ -323,11 +324,15 @@ export function wingmanSkill(friendly, hostile) {
 // Preserve the two silhouettes, wing markings and engine locations instead.
 function distantWingmen(scene, rebel) {
   const b = makeCraftBatch();
-  const hull = armor("#c7c5bb", .28), dark = armor("#323a4b");
-  const stripe = armor("#b84d44"), core = glow("#ffd4b8");
-  b.put(hull, loft([[rebel ? -5.5 : -4.8, 0, 0, .32, .2], [-1, 0, 0, 1.1, .6],
-    [rebel ? 3.7 : 2.75, 0, 0, .91, .52]], 6));
-  b.box(dark, [1.12, .64, 1.95], [0, .72, -1.54]);
+  const hull = armor(rebel ? "#c7c5bb" : "#797d88", .28), dark = armor("#323a4b");
+  const stripe = armor(rebel ? "#b84d44" : "#ffbb12"), core = glow("#ffd4b8");
+  b.put(hull, loft([[rebel ? -5.5 : -6.58, 0, 0, .32, .2], [-1, 0, 0, 1.1, .6],
+    [rebel ? 3.7 : 4, 0, 0, .91, .52]], 6));
+  if (rebel) b.box(dark, [1.12, .64, 1.95], [0, .72, -1.54]);
+  else {
+    b.box(dark, [1.58, 1.11, 2.72], [0, .93, 1.15]);
+    b.put(stripe, plate([[2.15, .51], [4.3, 2.12], [4.2, .38]], .21).rotateY(-Math.PI / 2));
+  }
   for (const s of [-1, 1]) {
     const x = s * (rebel ? 1.49 : 1.65), z = rebel ? 4.05 : 2.72;
     b.put(dark, loft([[-.55, x, 0, .69, .68], [z, x, 0, .79, .79]], 8));
@@ -341,10 +346,9 @@ function distantWingmen(scene, rebel) {
         b.box(dark, [.34, .39, 3.1], [s * 5.08, t * 1.82 - .34, -.8]);
       }
     } else {
-      b.put(hull, plate([[s * .8, -1.2], [s * 2.7, -.93], [s * 5.4, 1.2],
-        [s * 4.75, 1.91], [s, 2.33]], .26).rotateX(Math.PI / 2), [0, .13, 0]);
-      b.beam(hull, [s * 2.76, .18, 1.3], [s * 3.26, 1.2, 1.48], .25, .91);
-      b.box(stripe, [1.2, .28, .43], [s * 3.8, .14, .42], [0, -s * .55, 0]);
+      b.put(hull, deltaWing(s));
+      b.beam(stripe, [s * .55, .15, -3.45], [s * 1.93, .51, 2.25], .53, .42);
+      b.beam(stripe, [s * 3.15, 0, 2.28], [s * 4.59, 0, 1.54], .29, .32);
     }
   }
   return b.compile().children.map(({ geometry, material }) => {

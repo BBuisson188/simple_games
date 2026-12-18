@@ -1,4 +1,4 @@
-const VERSION = "v100";
+const VERSION = "v101";
 const scope = new URL(self.registration.scope);
 const packPrefix = `mini-games-offline:${scope.pathname}:`;
 const CACHE_NAME = packPrefix + VERSION;
@@ -43,10 +43,9 @@ const APP_ASSETS = [
   ...[
     "flight.js", "scene.js", "controls.js", "maneuvers.js", "patrol.js", "carrier.js", "carrier-view.js", "craft-geometry.js",
     "fighter-view.js", "jump-view.js", "rebel-view.js", "level-view.js", "aftermath.js", "fighter-wreck.js", "hoth.js", "trench.js",
-    "vendor/three.module.js", "vendor/three.core.js", "vendor/loaders/GLTFLoader.js",
-    "vendor/utils/BufferGeometryUtils.js", "vendor/utils/SkeletonUtils.js"
-  ].map((name) => `./games/starfighter-3d/${name}`),
-  "./assets/starfighter-3d/kestrel.glb"
+    "fighter-finish.js", "jedi-view.js", "vendor/three.module.js", "vendor/three.core.js",
+    "vendor/utils/BufferGeometryUtils.js"
+  ].map((name) => `./games/starfighter-3d/${name}`)
 ];
 
 self.addEventListener("install", (event) => {
@@ -54,6 +53,11 @@ self.addEventListener("install", (event) => {
 });
 
 const offlineURLs = APP_ASSETS.map((path) => new URL(path, scope).href);
+// The last unmarked pack predates the procedural Jedi Fighter.
+const legacyURLs = offlineURLs.filter(url => !/\/(fighter-finish|jedi-view)\.js$/.test(url)).concat(
+  ["./assets/starfighter-3d/kestrel.glb", "./games/starfighter-3d/vendor/loaders/GLTFLoader.js",
+    "./games/starfighter-3d/vendor/utils/SkeletonUtils.js"].map(path => new URL(path, scope).href)
+);
 const assetURLs = new Set(offlineURLs);
 const currentRoute = new Map();
 const routeKey = (id) => new URL(`./.offline-client/${encodeURIComponent(id)}`, scope).href;
@@ -72,10 +76,10 @@ async function inspectPack(name) {
   const keys = new Set((await cache.keys()).map((request) => request.url));
   if (!keys.has(scope.href) || !keys.has(new URL("app.js", scope).href)) return null;
   const meta = keys.has(marker) ? await (await cache.match(marker)).json().catch(() => null) : null;
-  // v97 used addAll and shipped this same URL list without a marker.
+  // v97 used addAll without a marker.
   const urls = meta?.version === `v${packVersion(name)}` && meta.files
     ? Object.keys(meta.files).map((file) => new URL(file, scope).href)
-    : name === "mini-games-v97" ? offlineURLs : null;
+    : name === "mini-games-v97" ? legacyURLs : null;
   return urls?.length && urls.every((url) => keys.has(url)) ? { name, cache, meta } : null;
 }
 
