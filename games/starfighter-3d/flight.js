@@ -367,7 +367,9 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
         .multiplyScalar(speedLimit * (0.45 + (index % 7) * 0.083));
     });
     if (bursts.length === 5) bursts.shift();
-    bursts.push({ age: 0, origin: position.clone(), velocity });
+    // The flyaway and player wreck sequences already have their own fireballs.
+    const cinematicFire = mode === "wreck" || (mode === "cinematic" && !hoth);
+    bursts.push({ age: 0, origin: position.clone(), velocity, power: cinematicFire ? 0 : speedLimit });
   }
 
   function aftermathBurst(position, speedLimit) {
@@ -857,7 +859,8 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
   }
 
   function paint() {
-    graphics.paint(time, boosting, bolts, hostileBolts, torpedo, patrol.enemies, bursts, introAge);
+    graphics.paint(time, boosting, bolts, hostileBolts, torpedo, patrol.enemies, bursts, introAge,
+      mode === "flying" || mode === "paused" ? safeTime : 0, !shields);
   }
 
   function loop(stamp) {

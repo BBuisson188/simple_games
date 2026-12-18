@@ -3,6 +3,7 @@ import { createCarrierView } from "./carrier-view.js";
 import { createBlastPool, splitArmor } from "./aftermath.js";
 import { armor, glow, loft, makeCraftBatch, plate } from "./craft-geometry.js";
 import { deltaWing } from "./jedi-view.js";
+import { createTracers } from "./combat-view.js";
 
 const SCREEN = `varying vec2 pixel; void main(){pixel=position.xy;gl_Position=vec4(position.xy,0.0,1.0);}`;
 
@@ -211,8 +212,8 @@ export function createShipBreakup(view, texture, pattern = 0, duration = 5) {
       : [[78, 24, 28], [-63, 27, 62], [12, -27, -53], [49, -22, 41]];
   const fires = sites.map((site, i) => {
     const fire = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: texture, color: i === 1 ? "#ffa96a" : "#ffda9c", transparent: true,
-      blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false
+      map: texture, color: i === 1 ? "#ffce93" : "#fff5db", transparent: true,
+      depthWrite: false, toneMapped: false
     }));
     fire.position.set(...site).multiplyScalar(1 / (view.hullScale ?? 1));
     fire.visible = false;
@@ -239,6 +240,7 @@ export function createShipBreakup(view, texture, pattern = 0, duration = 5) {
   let nextBurst = 0;
   function reset() {
     view.armorShell.visible = true;
+    if (view.fittings) view.fittings.visible = true;
     fireworks?.reset();
     for (const { group, anchor } of sections) {
       group.visible = false;
@@ -254,8 +256,8 @@ export function createShipBreakup(view, texture, pattern = 0, duration = 5) {
     origin.copy(root.position);
     facing.copy(root.quaternion);
     root.visible = hull.visible = true;
-    view.warp.visible = false;
-    view.portLight.visible = false;
+    if (view.warp) view.warp.visible = false;
+    if (view.portLight) view.portLight.visible = false;
     for (const gun of view.guns) gun.muzzle.visible = false;
   }
   function draw(age, burst) {
@@ -275,6 +277,7 @@ export function createShipBreakup(view, texture, pattern = 0, duration = 5) {
       if (view.armorShell.visible) {
         fireworks.pop(root.position, 113, age);
         view.armorShell.visible = false;
+        view.fittings.visible = false;
       }
       for (const [i, { group, anchor }] of sections.entries()) {
         const peel = Math.max(0, t - .33 - i * .035);
@@ -288,7 +291,7 @@ export function createShipBreakup(view, texture, pattern = 0, duration = 5) {
       const pulse = .64 + .19 * Math.sin(age * (13.8 + i) + i * 4) + .14 * Math.sin(age * 29 + i * 5);
       fire.material.opacity = Math.min(1, .43 + pulse * .54 + t * .13);
       fire.scale.set((29 + i * 3 + t * 18) * pulse, (38 + i * 4 + t * 21) * pulse, 1);
-      fire.material.rotation = (pattern === 1 ? -.44 : .53) + i * .19;
+      fire.material.rotation = (pattern === 1 ? -.44 : .53) + i * 1.79 + .19 * Math.sin(age * 3 + i);
     });
     for (const [i, part] of fragments.entries()) {
       const elapsed = age - part.delay;
@@ -353,6 +356,7 @@ function distantWingmen(scene, rebel) {
   }
   return b.compile().children.map(({ geometry, material }) => {
     const mesh = new THREE.InstancedMesh(geometry, material, WINGMEN);
+    mesh.name = "Distant wingmen";
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     mesh.frustumCulled = false;
     scene.add(mesh);
@@ -360,25 +364,23 @@ function distantWingmen(scene, rebel) {
   });
 }
 
-export function createFleetBattle(scene, texture, playerFighter) {
+export function createFleetBattle(scene, texture, playerFighter, fire = texture) {
   const hyperspace = createHyperspace(scene);
+  const first = createCarrierView(scene, texture, "longbow", true);
   const wrecks = [0, 1].map((i) => {
-    const view = createCarrierView(scene, texture, "longbow");
-    return { view, breakup: createShipBreakup(view, texture, i, 15) };
+    const view = i ? { ...first, root: new THREE.Group(), hull: new THREE.Group(), armorShell: first.armorShell.clone() } : first;
+    if (i) {
+      view.hull.scale.copy(first.hull.scale);
+      view.hull.add(view.armorShell);
+      view.root.add(view.hull);
+      scene.add(view.root);
+    }
+    return { view, breakup: createShipBreakup(view, fire, i, 15) };
   });
-  const colors = ["#69d7ff", "#fa6653"];
-  const rays = colors.map((color) => {
-    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(.15, .48, 13, 5), new THREE.MeshBasicMaterial({ color, toneMapped: false }));
-    mesh.visible = false;
-    scene.add(mesh);
-    return mesh;
-  });
-  const capacity = 48;
-  const shotMeshes = Array.from({ length: capacity }, (_, i) => {
-    const mesh = rays[i % 2].clone();
-    scene.add(mesh);
-    return mesh;
-  });
+  const capacity = 24;
+  const tracers = createTracers(scene, capacity);
+  const shotPosition = new THREE.Vector3(), shotRotation = new THREE.Quaternion();
+  const friendlyLight = new THREE.Color(.01,.58,1), hostileLight = new THREE.Color(1,.13,.04);
   const distant = distantWingmen(scene, playerFighter.name === "Rebel Fighter");
   const mates = Array.from({ length: WINGMEN }, (_, i) => {
     // Simulation uses ship.visible for alive/dead, independent of model detail.
@@ -425,7 +427,7 @@ export function createFleetBattle(scene, texture, playerFighter) {
     skill = "Ace";
     seed = 14;
     shots.length = 0;
-    shotMeshes.forEach((mesh) => { mesh.visible = false; });
+    tracers.flush(0);
     wrecks.forEach(({ view, breakup }, i) => {
       view.root.position.set(i ? 381 : -395, i ? 16 : 170, i ? -696 : -594);
       view.root.rotation.set(i ? .17 : -.24, i ? -.83 : .68, i ? -.16 : .32);
@@ -444,7 +446,7 @@ export function createFleetBattle(scene, texture, playerFighter) {
   }
   let battleCue;
   function shoot(from, to, hostile, hit, target) {
-    if (shots.length >= capacity / 2) {
+    if (shots.length >= capacity) {
       if (!hit) return;
       shots.shift();
     }
@@ -538,7 +540,6 @@ export function createFleetBattle(scene, texture, playerFighter) {
         burst(ship.position, 28);
       }
     }
-    shotMeshes.forEach((mesh) => { mesh.visible = false; });
     for (let i = shots.length - 1; i >= 0; i--) {
       const shot = shots[i];
       shot.age += dt;
@@ -563,11 +564,11 @@ export function createFleetBattle(scene, texture, playerFighter) {
         }
       }
       if (travel >= shot.length || shot.age > 1.25) { shots.splice(i, 1); continue; }
-      const mesh = shotMeshes[i * 2 + Number(shot.hostile)];
-      mesh.position.copy(shot.start).addScaledVector(shot.velocity, travel);
-      mesh.quaternion.setFromUnitVectors(up, shot.velocity);
-      mesh.visible = true;
+      shotPosition.copy(shot.start).addScaledVector(shot.velocity, travel);
+      shotRotation.setFromUnitVectors(up, shot.velocity);
+      tracers.add(shotPosition, shotRotation, shot.hostile ? hostileLight : friendlyLight, 1.52, 14);
     }
+    tracers.flush(clock);
   }
   return { reset, update, hyperspace, drawWingmen, get skill() { return skill; }, get allies() { return mates.filter(alive).length; } };
 }

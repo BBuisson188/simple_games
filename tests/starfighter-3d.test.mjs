@@ -17,7 +17,10 @@ const { EXHAUST_Z, TRENCH_START_Z } = await import("../games/starfighter-3d/tren
 const { createManeuver, levelAttitude } = await import("../games/starfighter-3d/maneuvers.js");
 const { createHoth, hothSnow } = await import("../games/starfighter-3d/hoth.js");
 const { Ray, Scene, Matrix4 } = await import(three);
-const { createFleetBattle, WINGMEN } = await import("../games/starfighter-3d/level-view.js");
+const { createFleetBattle, createShipBreakup, WINGMEN } = await import("../games/starfighter-3d/level-view.js");
+const { createCarrierView } = await import("../games/starfighter-3d/carrier-view.js");
+const { createCarrier } = await import("../games/starfighter-3d/carrier.js");
+const { createCombatView, fireTexture } = await import("../games/starfighter-3d/combat-view.js");
 const { createRebelFighter } = await import("../games/starfighter-3d/rebel-view.js");
 const { loadPlayerFighter, disposeFlightMaterials } = await import("../games/starfighter-3d/scene.js");
 
@@ -77,11 +80,66 @@ test("Rebel paint and engines fit the v99 mesh budget and preserve flight socket
   }
 });
 
+test("full volleys share one batch and shield and fire effects clear on reset", () => {
+  const scene = new Scene(), ship = new Object3D(), fire = fireTexture();
+  scene.add(ship);
+  const draw = createCombatView(scene, ship, fire);
+  const bolt = { position: new Vector3(), orientation: new Quaternion() };
+  const burst = { age: .1, origin: bolt.position, power: 46 };
+  draw(1, Array(34).fill(bolt), Array(12).fill(bolt), bolt, [burst], 1.15, false);
+  const pool = scene.getObjectByName("Energy bolts"), ripple = ship.getObjectByName("Shield ripple");
+  assert.equal(pool.count, 47);
+  assert.ok(pool.visible && ripple.visible);
+  assert.equal(ripple.material.uniforms.broken.value, 0);
+  const clouds = scene.children.filter(child => child.isSprite);
+  assert.equal(clouds.filter(child => child.visible).length, 1);
+  assert.ok(clouds.every(child => child.material.map === fire));
+  draw(2, [], [], null, [], 1, true);
+  assert.equal(ripple.material.uniforms.broken.value, 1);
+  draw(3, [], [], null, [], 0, false);
+  assert.ok(!pool.visible && !ripple.visible && clouds.every(child => !child.visible));
+  disposeFlightMaterials(scene);
+});
+
+test("Destroyer guns align with targets, disappear with the hull and return on retry", () => {
+  const scene = new Scene(), fire = fireTexture(), ship = new Object3D();
+  const view = createCarrierView(scene, fire, "longbow");
+  const wreck = createCarrierView(scene, fire, "longbow", true);
+  assert.equal(wreck.guns.length, 0);
+  assert.ok(!wreck.fittings && !wreck.warp);
+  view.breakup = createShipBreakup(view, fire, 2, 5.2);
+  const carrier = createCarrier(view, getDifficulty("standard"), new Vector3());
+  const advance = dt => carrier.update(dt, ship, new Vector3(), () => {}, () => {});
+  carrier.start(ship.position, ship.quaternion);
+  advance(1.5);
+  assert.equal(carrier.guns.length, 4);
+  for (const gun of carrier.guns) {
+    assert.ok(gun.body.getWorldPosition(new Vector3()).distanceTo(gun.position) < 1e-5);
+  }
+  carrier.defeat();
+  advance(2);
+  assert.ok(!view.fittings.visible && !view.armorShell.visible);
+  let plates = 0;
+  view.hull.traverseVisible(part => {
+    if (!part.isMesh || !part.material.map) return;
+    const { position, uv } = part.geometry.attributes;
+    assert.equal(position.count, uv.count);
+    assert.ok(uv.array.every(Number.isFinite));
+    plates++;
+  });
+  assert.ok(plates > 0);
+  advance(3.3);
+  assert.equal(carrier.phase, "defeated");
+  carrier.reset();
+  assert.ok(view.fittings.visible && view.armorShell.visible && view.portLight.visible);
+  disposeFlightMaterials(scene);
+});
+
 test("wingman detail changes do not count as kills or duplicate ships", () => {
   const scene = new Scene(), camera = new PerspectiveCamera();
   const fleet = createFleetBattle(scene, null, createRebelFighter());
   fleet.reset();
-  const batches = scene.children.filter(child => child.isInstancedMesh);
+  const batches = scene.children.filter(child => child.name === "Distant wingmen");
   assert.ok(batches.length > 0);
   const check = () => {
     fleet.drawWingmen(camera);

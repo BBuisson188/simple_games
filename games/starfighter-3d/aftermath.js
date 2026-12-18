@@ -2,10 +2,11 @@ import * as THREE from "three";
 
 export function createBlastPool(scene, texture) {
   const slots = Array.from({ length: 13 }, () => {
-    const bloom = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, color: "#ffbf79", blending: THREE.AdditiveBlending,
+    const bloom = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, color: "#ffffff",
       depthWrite: false, transparent: true, toneMapped: false }));
     const core = bloom.clone();
     core.material = bloom.material.clone();
+    core.material.blending = THREE.AdditiveBlending;
     core.material.color.set("#fff2c5");
     scene.add(bloom, core);
     bloom.visible = core.visible = false;
@@ -21,6 +22,11 @@ export function createBlastPool(scene, texture) {
       slot.bloom.position.copy(point);
       slot.core.position.copy(point);
       slot.bloom.visible = slot.core.visible = true;
+      slot.bloom.material.rotation = point.x * .12 + time;
+      slot.bloom.material.color.setRGB(1, 1, 1);
+      slot.bloom.material.opacity = slot.core.material.opacity = 1;
+      slot.bloom.scale.setScalar(size * .32);
+      slot.core.scale.setScalar(size * .28);
     },
     draw(time) {
       for (const slot of slots) {
@@ -28,7 +34,9 @@ export function createBlastPool(scene, texture) {
         const t = (time - slot.born) / 1.45;
         if (t >= 1) { slot.bloom.visible = slot.core.visible = false; continue; }
         slot.bloom.scale.setScalar(slot.size * (.32 + t * 1.36));
-        slot.bloom.material.opacity = Math.max(0, (1 - t) ** 1.65) * .92;
+        slot.bloom.material.opacity = 1 - t * t;
+        slot.bloom.material.color.setRGB(1 - t * .8, 1 - t * .92, 1 - t * .97);
+        slot.core.visible = t < .18;
         slot.core.scale.setScalar(slot.size * (.28 + t * .27));
         slot.core.material.opacity = Math.max(0, 1 - t * 5.7);
       }
@@ -45,6 +53,8 @@ export function splitArmor(armor) {
     const normals = source.geometry.attributes.normal;
     const points = groups.map(() => []);
     const axes = groups.map(() => []);
+    const uv = source.geometry.attributes.uv;
+    const panels = groups.map(() => []);
     for (let i = 0; i < pos.count; i += 3) {
       const x = (pos.getX(i) + pos.getX(i + 1) + pos.getX(i + 2)) / 3;
       const z = (pos.getZ(i) + pos.getZ(i + 1) + pos.getZ(i + 2)) / 3;
@@ -52,6 +62,7 @@ export function splitArmor(armor) {
       for (let j = i; j < i + 3; j++) {
         points[k].push(pos.getX(j), pos.getY(j), pos.getZ(j));
         axes[k].push(normals.getX(j), normals.getY(j), normals.getZ(j));
+        if (uv) panels[k].push(uv.getX(j), uv.getY(j));
       }
       anchors[k].x += x; anchors[k].z += z; weights[k]++;
     }
@@ -60,6 +71,7 @@ export function splitArmor(armor) {
       const geo = new THREE.BufferGeometry();
       geo.setAttribute("position", new THREE.Float32BufferAttribute(points[i], 3));
       geo.setAttribute("normal", new THREE.Float32BufferAttribute(axes[i], 3));
+      if (uv) geo.setAttribute("uv", new THREE.Float32BufferAttribute(panels[i], 2));
       groups[i].add(new THREE.Mesh(geo, source.material));
     }
   }

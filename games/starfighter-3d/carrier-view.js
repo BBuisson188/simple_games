@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { mapPanels, paintArmor } from "./fighter-finish.js";
 import { armor, glow, loft, makeCraftBatch, plate, plateFinish } from "./craft-geometry.js";
 
 const TAU = 2 * Math.PI;
@@ -88,50 +89,85 @@ function ironwake(b, m) {
 }
 
 function longbow(b, m) {
-  const contour = [[0, -73], [11, -69], [27, -44], [68, 26], [66, 42], [38, 51], [0, 48],
-    [-38, 51], [-66, 42], [-68, 26], [-27, -44], [-11, -69]];
-  const table = [[0, -66], [22, -38], [59, 28], [57, 40], [27, 46], [-27, 46], [-57, 40], [-59, 28], [-22, -38]];
-  deck(b, m.dark, contour, -0.7, 12.7);
-  deck(b, m.slate, table.map(([x, z]) => [x * .91, z * .94]), -7.2, 2.8);
-  deck(b, m.edge, [[0, -56], [12, -35], [22, 4], [24, 39], [-24, 39], [-22, 4], [-12, -35]], -9.06, 2.7);
-  b.box(m.black, [22, 1.6, 31], [0, -10.5, 19]);
-  b.box(m.window, [11.5, .28, 21], [0, -11.45, 19]);
-  deck(b, m.slate, contour.map(([x, z]) => [x * 0.97, z * 0.981]), 5.0, 4.8);
-  deck(b, m.light, table, 7.88, 2.2);
-  deck(b, m.edge, [[0, -57], [14, -24], [28, 19], [24, 37], [-24, 37], [-28, 19], [-14, -24]], 9.38, 2.5);
-  const citadel = [[0, -9], [17, 8], [22, 25], [17, 37], [-17, 37], [-22, 25], [-17, 8]];
-  deck(b, m.slate, citadel, 12.8, 5.1);
-  deck(b, m.light, citadel.map(([x, z]) => [x * 0.80, z * 0.81 + 5]), 16.3, 3.0);
-  b.box(m.dark, [22, 5.5, 16], [0, 19.1, 22]);
-  b.box(m.window, [16, 0.7, 0.35], [0, 19.9, 13.8]);
-  b.box(m.light, [22.5, 1.9, 10.5], [0, 22.1, 24]);
-  b.box(m.dark, [13.2, 12.3, 7.8], [0, 0, -69.6]);
-  for (const side of [-1, 1]) {
-    const x = (width) => side * width;
-    deck(b, m.rust, [[x(8), -46], [x(16), -36], [x(56), 27], [x(51), 32], [x(36), 10]], 9.2, 0.46);
-    b.beam(m.edge, [x(35), 9.35, 33], [x(19), 9.34, 7], 1.25, 0.66);
-    b.beam(m.edge, [x(44), 9.25, 31], [x(21), 9.36, -7], 0.55, 0.42);
-    for (let i = 0; i < 14; i++) {
-      const z = -39 + i * 5.63;
-      const width = 27 + (z + 44) * 0.577;
-      b.box(i % 4 === 0 ? m.accent : m.window, [1.7, 0.50, 0.61], [x(width - 1.06), -0.8, z], [0, side * 0.52, 0]);
+  // Broad chamfered wedge, separated by the unlit equatorial service trench.
+  const outline = [[-5,-72],[5,-72],[67,36],[65,45],[44,49],[-44,49],[-65,45],[-67,36]];
+  const inset = outline.map(([x,z]) => [x*.94, z*.965]);
+  deck(b, m.black, inset, 0, 5.6);
+  deck(b, m.edge, outline, -3.42, 1.48);
+  deck(b, m.light, outline, 3.35, 1.6);
+  deck(b, m.slate, inset, -5.33, 2.4);
+  deck(b, m.dark, [[0,-56],[24,5],[27,41],[-27,41],[-24,5]], -7.5, 3.7);
+  b.box(m.black, [22,1.7,31], [0,-9.66,19]);
+  b.box(m.window, [10,.26,20], [0,-10.6,19]);
+  b.box(m.dark, [13.2,12.3,7.8], [0,0,-69.6]);
+
+  // Folded armor slopes toward the spine instead of a stack of flat slabs.
+  // Each triangle faces up and out; the same geometry is split for the finale.
+  for (const s of [-1,1]) {
+    const strip = (material, a, b1, c, d) => {
+      const points = s > 0 ? [a,d,b1,b1,d,c] : [a,b1,d,b1,c,d];
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute("position", new THREE.Float32BufferAttribute(points.flat(), 3));
+      geometry.computeVertexNormals();
+      b.put(material, geometry);
+    };
+    strip(m.slate, [0,5.3,-71], [s*5,4.1,-71], [s*66,4.1,36], [0,12.1,36]);
+    strip(m.slate, [0,12.1,36], [s*66,4.1,36], [s*44,4.1,48], [0,8,48]);
+    strip(m.edge, [s*5,4.1,-71], [s*5,3,-71], [s*66,3,36], [s*66,4.1,36]);
+    strip(m.light, [s*1,5.68,-66], [s*4,5.32,-66], [s*17,8.29,9], [s*1,10.65,9]);
+    const spine = (z) => [s*(1.1+(z+63)*.188), 6+(z+63)*.038, z];
+    b.beam(m.edge, spine(-63), spine(4), .69, .85);
+    for (let i=0; i<9; i++) {
+      const z = -50 + i*10.4, x = 5+(z+71)*.57;
+      const y = 5.3 + (z+71)*.064;
+      const start = spine(z);
+      b.beam(i%3 ? m.edge : m.light, [start[0],y-(y-4.1)*Math.abs(start[0])/x,z],
+        [s*(x-1.5),4.29,z], .28, .42);
+      if (i%2) b.box(m.light, [4+i*.54,.48,5.7], [s*x*.65,4.18+(y-4.1)*.35,z+2], [0,0,-s*.115]);
     }
-    for (let i = 0; i < 5; i++) {
-      b.box(m.dark, [0.72, 0.86, 5.8], [x(24 + i * 3.8), 9.58, 35.8]);
-      b.box(m.slate, [1.15, 0.72, 4.1], [x(24 + i * 3.8), 9.38, 26.1]);
+    for (let i=0; i<22; i++) {
+      const z = -63+i*4.66, x = s*(4.7+(z+69.48)*.53965);
+      b.box(i%3 ? m.dark : m.edge, [1.45,3.9,1.23], [x,0,z], [0,s*.495,0]);
+      if (i%4 !== 2) b.box(m.window, [.58,.41,1.4+i%3*.54], [x+s*1.5,i%2 ? 1.16 : -.84,z+2.3], [0,s*.495,0]);
     }
-    for (let i = 0; i < 7; i++) {
-      const z = -22 + i * 8.5;
-      b.box(m.dark, [8.5 + i * 3.1, 1.05, 4.1], [x(18 + i * 3), -8.15, z], [0, .07 * side, 0]);
-      b.box(i % 3 ? m.window : m.accent, [1.6, .23, 2.6], [x(16.4 + i * 3.7), -8.78, z]);
+    b.beam(m.edge, [s*16,-7,-19], [s*42,-6.9,36], 1.6,.88);
+    for (let i=0; i<5; i++) {
+      b.box(m.dark, [7+i*3,1.05,3.8], [s*(18+i*4),-6.7,-20+i*13]);
+      b.box(m.window, [1.6,.28,1.7], [s*(17+i*4),-7.29,-20+i*13]);
     }
-    b.beam(m.edge, [x(16), -8.8, -19], [x(42), -8.1, 36], 1.6, .88);
-    b.beam(m.edge, [x(7), 21.8, 23], [x(10), 28.3, 25], 0.61);
-    b.beam(m.dark, [x(43), 3.5, 36], [x(43), 3.5, 51.2], 8.5, 9.1);
-    b.box(m.window, [6.3, 4.1, 0.6], [x(43), 3.5, 51.42]);
   }
-  b.box(m.dark, [12, 8.0, 8.7], [0, -1.2, 45]);
-  b.box(m.window, [9.2, 4.9, 0.35], [0, -1.2, 49.49]);
+
+  // Recessed command terraces with narrow strips of lit hangars.
+  for (let i=0; i<4; i++) {
+    const w = 26-i*3.7, y = 10.6+i*3.48, z = -11+i*8.9;
+    const terrace = [[-w*.54,z],[w*.54,z],[w,z+12],[w,39],[-w,39],[-w,z+12]];
+    deck(b,m.dark,terrace,y,3.55);
+    deck(b,i%2 ? m.light : m.slate,terrace.map(([x,t]) => [x*1.05,t-.72]),y+1.71,1.14);
+    for (const s of [-1,1]) {
+      b.box(m.window,[w*.34,.39,.43],[s*w*.29,y+.26,z-.18]);
+      b.box(m.edge,[w*.24,1.46,6],[s*w*.72,y+2.5,z+13]);
+      b.box(m.window,[.32,.41,4],[s*w,y+.05,z+14]);
+    }
+  }
+  b.box(m.edge,[13,6.4,8],[0,25.4,29]);
+  b.box(m.dark,[34,4.2,8],[0,30,29]);
+  b.box(m.slate,[36,1.28,9],[0,28.06,29]);
+  b.box(m.light,[35,1.1,9.3],[0,32.31,29]);
+  b.box(m.edge,[12,1.9,5.3],[0,33.46,29]);
+  b.box(m.light,[14,.65,6],[0,34.52,29]);
+  b.box(m.slate,[5,4.1,2.5],[0,30,24.44]);
+  for (const s of [-1,1]) {
+    b.box(m.edge,[2,2.4,2],[s*13,33.5,29]);
+    b.put(m.light,new THREE.IcosahedronGeometry(2.06,0),[s*13,35.45,29]);
+    for (let i=0;i<5;i++) {
+      b.box(m.slate,[1.38,3.1,1.16],[s*(3.8+i*2.89),30.1,25]);
+      b.box(m.window,[1.08,.42,.28],[s*(5.24+i*2.89),30.4,24.94]);
+    }
+  }
+  for (const x of [-28,0,28]) {
+    b.put(m.dark,new THREE.CylinderGeometry(4.1,5.5,4,12),[x,0,48],[Math.PI/2,0,0]);
+    b.put(m.accent,new THREE.CircleGeometry(3.36,12),[x,0,50.13]);
+  }
   const hullPieces = [
     [[0, 0.25, -62], [16, 13, 21], 0], [[0, 1, -44], [38, 15, 21], 0],
     [[0, 0.5, -23], [63, 16.5, 24], 0], [[0, 0.5, 3], [91, 16.5, 30], 0],
@@ -141,7 +177,7 @@ function longbow(b, m) {
     tilt: [-0.28, -0.19, 0.05] };
 }
 
-export function createCarrierView(scene, flashTexture, variant = "ironwake") {
+export function createCarrierView(scene, flashTexture, variant = "ironwake", wreck = false) {
   const root = new THREE.Group();
   root.visible = false;
   scene.add(root);
@@ -151,26 +187,38 @@ export function createCarrierView(scene, flashTexture, variant = "ironwake") {
   const hullScale = isLongbow ? 1.64 : 1;
   hull.scale.setScalar(hullScale);
   const materials = {
-    slate: armor(isLongbow ? "#414855" : "#7f8c9f"), light: armor(isLongbow ? "#626a73" : "#aab7ba", 0.34),
-    edge: armor(isLongbow ? "#3d4453" : "#535863", 0.56), dark: armor("#303847"), black: armor("#1b2130"), blue: armor("#405e95", 0.26),
-    rust: armor(isLongbow ? "#80382c" : "#a15942", 0.31), window: glow(isLongbow ? "#db9c72" : "#8bd1f2"), accent: glow("#ffbf70")
+    slate: armor(isLongbow ? "#999da4" : "#7f8c9f"), light: armor(isLongbow ? "#c2c2bf" : "#aab7ba", 0.34),
+    edge: armor(isLongbow ? "#626977" : "#535863", 0.56), dark: armor("#303847"), black: armor("#1b2130"), blue: armor("#405e95", 0.26),
+    rust: armor("#a15942", 0.31), window: glow(isLongbow ? "#ffe5a8" : "#8bd1f2"), accent: glow(isLongbow ? "#9bdfff" : "#ffbf70")
   };
-  for (const key of ["slate", "light", "edge", "dark", "blue", "rust"]) plateFinish(materials[key], 6.85, 0.88);
+  if (isLongbow) {
+    materials.dark.color.set("#535968");
+    materials.black.color.set("#34394a");
+    materials.dark.map = materials.black.map = materials.light.map = materials.slate.map = materials.edge.map = paintArmor();
+  } else {
+    for (const key of ["slate", "light", "edge", "dark", "blue", "rust"]) plateFinish(materials[key], 6.85, 0.88);
+  }
+  function finish(batch) {
+    const group = batch.compile();
+    for (const mesh of group.children) if (mesh.material.map) mapPanels(mesh.geometry, .078);
+    return group;
+  }
   const batch = makeCraftBatch();
   const shape = isLongbow ? longbow(batch, materials) : ironwake(batch, materials);
   const port = new THREE.Vector3(...shape.port);
-  const guns = shape.mounts.map((xyz) => {
+  const fittings = new THREE.Group();
+  const guns = wreck ? [] : shape.mounts.map((xyz) => {
     const mount = new THREE.Vector3(...xyz);
     batch.box(materials.edge, [13, 3.45, 13], [mount.x, mount.y - 3.83, mount.z]);
     const body = new THREE.Group();
     body.position.copy(mount);
-    hull.add(body);
+    fittings.add(body);
     const turret = makeCraftBatch();
     turret.put(materials.dark, loft([[-5.3, 0, 0, 3.9, 2.2], [-1.1, 0, 0, 5.35, 3.5],
       [4.52, 0, -0.02, 4.1, 2.55]], 8, 0.66));
     turret.box(materials.light, [7.5, 1.55, 5.0], [0, 2.31, -0.76]);
     for (const x of [-1.94, 1.94]) turret.box(materials.edge, [1.67, 2.1, 9.8], [x, 0.26, -4.4]);
-    body.add(turret.compile());
+    body.add(finish(turret));
     const muzzle = new THREE.Sprite(new THREE.SpriteMaterial({
       map: flashTexture, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false
     }));
@@ -179,16 +227,18 @@ export function createCarrierView(scene, flashTexture, variant = "ironwake") {
     body.add(muzzle);
     return { mount: mount.clone().multiplyScalar(hullScale), body, muzzle };
   });
-  const armorShell = batch.compile();
+  const armorShell = finish(batch);
   hull.add(armorShell);
+  if (wreck) return { root, hull, armorShell, hullScale, guns };
+  hull.add(fittings);
   const portDark = glow("#101624");
-  ring(hull, materials.edge, port, 7.05, 1.21);
+  ring(fittings, materials.edge, port, 7.05, 1.21);
   const aperture = new THREE.Mesh(new THREE.CircleGeometry(6.28, 30), portDark);
   aperture.rotation.y = Math.PI;
   aperture.position.copy(port);
-  hull.add(aperture);
-  const portLight = ring(hull, glow("#8affdc"), port.clone().setZ(port.z - 0.52), 5.22, 0.53);
-  ring(hull, materials.accent, port.clone().setZ(port.z - 0.58), 2.86, 0.38);
+  fittings.add(aperture);
+  const portLight = ring(fittings, glow("#8affdc"), port.clone().setZ(port.z - 0.52), 5.22, 0.53);
+  ring(fittings, materials.accent, port.clone().setZ(port.z - 0.58), 2.86, 0.38);
 
   const warp = new THREE.Group();
   root.add(warp);
@@ -203,5 +253,5 @@ export function createCarrierView(scene, flashTexture, variant = "ironwake") {
   beam.position.z = 80;
   warp.add(beam);
   const hullPieces = shape.hullPieces.map(([center, size, angle]) => [center.map((n) => n * hullScale), size.map((n) => n * hullScale), angle]);
-  return { ...shape, hullPieces, hullScale, root, hull, armorShell, port: port.clone().multiplyScalar(hullScale), portLight, guns, warp, warpLight, rim };
+  return { ...shape, hullPieces, hullScale, root, hull, armorShell, fittings, port: port.clone().multiplyScalar(hullScale), portLight, guns, warp, warpLight, rim };
 }

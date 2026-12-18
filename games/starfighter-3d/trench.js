@@ -94,7 +94,7 @@ function stationDeck(scene) {
   return { deck, panels, shadow, lamps };
 }
 
-function wideStation(scene, texture) {
+function wideStation(scene, texture, fire) {
   const root = new THREE.Group();
   scene.add(root);
   const skin = plateFinish(armor("#526170", .43, .53), 49, .9);
@@ -114,11 +114,18 @@ function wideStation(scene, texture) {
     parts.push({ group, direction: new THREE.Vector3(-Math.cos(a + .41) * Math.sin(latitude), Math.cos(latitude), Math.sin(a + .41) * Math.sin(latitude)) });
   }
   const fireball = new THREE.Mesh(new THREE.SphereGeometry(1, 29, 22), new THREE.ShaderMaterial({
-    toneMapped: false, uniforms: { energy: { value: 0 }, beat: { value: 0 } },
+    toneMapped: false, uniforms: { energy: { value: 0 }, beat: { value: 0 }, cloud: { value: fire } },
     vertexShader: `varying vec3 v; void main(){v=normal;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-    fragmentShader: `varying vec3 v; uniform float energy; uniform float beat;
-      void main(){vec3 p=normalize(v); float f=.51+.22*sin(p.x*33.+sin(p.z*19.+beat*4.)*3.1)+.17*sin(p.y*41.+p.z*27.+beat*7.);
-      vec3 hot=mix(vec3(.72,.09,.014),vec3(1.,.87,.44),smoothstep(.18,.85,f));gl_FragColor=vec4(hot*energy,1.);}`
+    fragmentShader: `varying vec3 v; uniform float energy; uniform float beat; uniform sampler2D cloud;
+      void main(){
+        vec3 p=normalize(v);
+        vec2 q=(viewMatrix * vec4(p,0.)).xy;
+        vec3 flame=texture2D(cloud,.5+q*.33+vec2(.06*sin(beat*3.),.04*cos(beat*4.))).rgb;
+        float boil=texture2D(cloud,.5+q.yx*.24+vec2(.05*cos(beat*2.),p.z*.14)).g;
+        vec3 hot=flame+vec3(.61,.11,.013)+vec3(1.,.72,.34)*boil;
+        gl_FragColor=vec4(hot*energy,1.);
+        #include <colorspace_fragment>
+      }`
   }));
   root.add(fireball);
   const embers = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), glow("#ff9853"), 68);
@@ -172,10 +179,10 @@ function wideStation(scene, texture) {
   };
 }
 
-export function createTrench(scene, texture, tuningRate = 1) {
+export function createTrench(scene, texture, tuningRate = 1, fire = texture) {
   const { deck, panels, shadow, lamps } = stationDeck(scene);
-  const fireworks = createBlastPool(scene, texture);
-  const wide = wideStation(scene, texture);
+  const fireworks = createBlastPool(scene, fire);
+  const wide = wideStation(scene, texture, fire);
   const velocity = new THREE.Vector3();
   const aim = new THREE.Vector3();
   const subject = new THREE.Vector3();

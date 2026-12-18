@@ -85,14 +85,14 @@ export function exhaustMap() {
 
 // Batch geometry is non-indexed. Project whole triangles, not individual
 // vertices, so a rounded panel doesn't change projection halfway across a face.
-export function mapPanels(geometry) {
+export function mapPanels(geometry, scale = .25) {
   const { position, normal } = geometry.attributes;
   const uv = new Float32Array(position.count * 2);
   for (let i = 0; i < position.count; i += 3) {
     const x = Math.abs(normal.getX(i)), y = Math.abs(normal.getY(i)), z = Math.abs(normal.getZ(i));
     for (let k = i; k < i + 3; k++) {
-      uv[2 * k] = (x > y && x > z ? position.getZ(k) : position.getX(k)) * .25;
-      uv[2 * k + 1] = (y >= x && y >= z ? position.getZ(k) : position.getY(k)) * .25;
+      uv[2 * k] = (x > y && x > z ? position.getZ(k) : position.getX(k)) * scale;
+      uv[2 * k + 1] = (y >= x && y >= z ? position.getZ(k) : position.getY(k)) * scale;
     }
   }
   geometry.setAttribute("uv", new THREE.BufferAttribute(uv, 2));

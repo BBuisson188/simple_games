@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { createCombatView, fireTexture } from "./combat-view.js";
 import { createHoth } from "./hoth.js";
 import { createJediFighter } from "./jedi-view.js";
 import { mergeVertices } from "./vendor/utils/BufferGeometryUtils.js";
@@ -267,14 +268,15 @@ export function createFlightScene(canvas, playerFighter, carrierVariant, tuningR
   scene.add(new THREE.HemisphereLight(...fill), directional(sun), directional(rim));
 
   const texture = glowTexture();
-  const wreck = createFighterWreck(scene, ship, playerFighter, camera, texture);
-  const battle = fleetBattle ? createFleetBattle(scene, texture, playerFighter) : null;
+  const fire = fireTexture();
+  const wreck = createFighterWreck(scene, ship, playerFighter, camera, fire);
+  const battle = fleetBattle ? createFleetBattle(scene, texture, playerFighter, fire) : null;
   const drones = snowBattle ? [] : createFighterFleet(scene, texture, surfaceRun ? TRENCH_FIGHTER_POOL : fleetBattle ? FLEET_FIGHTER_POOL : FIGHTER_POOL);
   const drawFighterJumps = createFighterJumps(scene, drones.length);
-  const trench = surfaceRun ? createTrench(scene, texture, tuningRate) : null;
+  const trench = surfaceRun ? createTrench(scene, texture, tuningRate, fire) : null;
   const hoth = snowBattle ? createHoth(scene, tuningRate) : null;
   const carrierView = trench || hoth ? null : createCarrierView(scene, texture, carrierVariant);
-  if (carrierView) carrierView.breakup = createShipBreakup(carrierView, texture, fleetBattle ? 2 : 3, 5.2);
+  if (carrierView) carrierView.breakup = createShipBreakup(carrierView, fire, fleetBattle ? 2 : 3, 5.2);
   const rings = [];
   for (const name of ["Thruster_L", "Thruster_R", "Thruster_Trim_L", "Thruster_Trim_R"]) {
     const socket = playerFighter.getObjectByName(name);
@@ -287,34 +289,7 @@ export function createFlightScene(canvas, playerFighter, carrierVariant, tuningR
     socket.add(halo);
     rings.push({ halo, scale: socket.userData.glowScale ?? 1 });
   }
-  const fireGeometry = new THREE.CylinderGeometry(0.12, 0.23, 7.2, 6);
-  const fireMaterial = new THREE.MeshBasicMaterial({ color: "#8bfbff", toneMapped: false });
-  function makeBoltPool(count, geometry, material) {
-    return Array.from({ length: count }, () => {
-      const bolt = new THREE.Mesh(geometry, material);
-      bolt.visible = false;
-      scene.add(bolt);
-      return bolt;
-    });
-  }
-  const boltMeshes = makeBoltPool(34, fireGeometry, fireMaterial);
-  const hostileMeshes = makeBoltPool(12,
-    new THREE.CylinderGeometry(0.26, 0.48, 9.1, 6),
-    new THREE.MeshBasicMaterial({ color: "#ff654a", toneMapped: false, fog: false }));
-  const torpedoMeshes = makeBoltPool(1,
-    new THREE.CylinderGeometry(0.34, 0.74, 9.5, 8),
-    new THREE.MeshBasicMaterial({ color: "#9dffe6", toneMapped: false, fog: false }));
-  function drawBolts(meshes, states) {
-    for (const [i, mesh] of meshes.entries()) {
-      const state = states[i];
-      mesh.visible = Boolean(state);
-      if (state) {
-        mesh.position.copy(state.position);
-        mesh.quaternion.copy(state.orientation);
-        mesh.scale.setScalar(state.enemy?.heavy ? 1.65 : 1);
-      }
-    }
-  }
+  const drawCombat = createCombatView(scene, ship, fire);
   const sparkData = new Float32Array(5 * 24 * 3);
   const sparkColors = new Float32Array(sparkData.length);
   const sparkGeometry = new THREE.BufferGeometry();
@@ -343,7 +318,7 @@ export function createFlightScene(canvas, playerFighter, carrierVariant, tuningR
     camera.updateProjectionMatrix();
   }
 
-  function paint(time, boosting, bolts, hostileBolts, torpedo, enemies, bursts, introAge = 2) {
+  function paint(time, boosting, bolts, hostileBolts, torpedo, enemies, bursts, introAge = 2, shieldTime = 0, exposed = false) {
     sky?.position.copy(camera.position);
     orbit?.draw(time, camera);
     trench?.draw(camera);
@@ -364,9 +339,7 @@ export function createFlightScene(canvas, playerFighter, carrierVariant, tuningR
       halo.scale.setScalar(scale * (boosting ? 3.04 + Math.sin(time * 35) * 0.24 : 2.06));
       halo.material.opacity = boosting ? 1 : 0.74;
     }
-    drawBolts(boltMeshes, bolts);
-    drawBolts(hostileMeshes, hostileBolts);
-    drawBolts(torpedoMeshes, torpedo ? [torpedo] : []);
+    drawCombat(time, bolts, hostileBolts, torpedo, bursts, shieldTime, exposed);
     drawFighterJumps(camera, enemies);
     for (const enemy of enemies) {
       const { charge, silhouettes } = enemy.model.userData;
