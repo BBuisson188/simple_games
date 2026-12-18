@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { createCarrierView } from "./carrier-view.js";
-import { createBlastPool, splitArmor } from "./aftermath.js";
+import { createEruptions, splitArmor } from "./aftermath.js";
 import { armor, glow, loft, makeCraftBatch, plate } from "./craft-geometry.js";
 import { deltaWing } from "./jedi-view.js";
 import { createTracers } from "./combat-view.js";
@@ -249,53 +249,40 @@ function createHyperspace(scene) {
 // Each wreck has its own pose, fire locations, drift and breakup timing.
 export function createShipBreakup(view, texture, pattern = 0, duration = 5) {
   const { root, hull } = view;
-  const finale = pattern >= 2;
-  const fireworks = finale ? createBlastPool(root.parent, texture) : null;
-  const sections = finale ? splitArmor(view.armorShell) : [];
+  const finale = pattern >= 2, ring = pattern === 3;
+  const sections = finale ? splitArmor(view.armorShell, ring) : [];
   for (const { group } of sections) hull.add(group);
-  const sites = pattern === 1 ? [[-55, 21, -25], [60, -23, 65], [5, 54, 37], [-76, -19, 52]]
-    : pattern === 3 ? [[46, 10, -28], [-56, 8, -14], [0, 13, -20], [30, -9, 46]]
-      : [[78, 24, 28], [-63, 27, 62], [12, -27, -53], [49, -22, 41]];
-  const fires = sites.map((site, i) => {
-    const fire = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: texture, color: i === 1 ? "#ffce93" : "#fff5db", transparent: true,
-      depthWrite: false, toneMapped: false
-    }));
-    fire.position.set(...site).multiplyScalar(1 / (view.hullScale ?? 1));
-    fire.visible = false;
-    hull.add(fire);
-    return fire;
-  });
-  const origin = new THREE.Vector3();
-  const facing = new THREE.Quaternion();
-  const twist = new THREE.Quaternion();
-  const worldFire = new THREE.Vector3();
-  const angles = new THREE.Euler();
-  const fragmentGeometry = new THREE.IcosahedronGeometry(1, 0);
-  const fragmentMaterial = new THREE.MeshStandardMaterial({ color: "#363741", emissive: "#78321c", emissiveIntensity: .4, roughness: .87 });
-  const fragments = Array.from({ length: 13 }, (_, i) => {
-    const mesh = new THREE.Mesh(fragmentGeometry, fragmentMaterial);
-    const angle = i * 2.399 + pattern * 1.7;
-    const site = sites[i % sites.length];
-    const size = 1.8 + (i * 13 % 17) * .43;
-    mesh.scale.set(size * 1.45, size * .45, size);
-    root.add(mesh);
-    return { mesh, origin: new THREE.Vector3(...site), velocity: new THREE.Vector3(Math.cos(angle) * (13 + i * 2),
-      -3 + Math.sin(angle) * (9 + i * .8), -18 + i * 3.3), delay: .22 + (i % 6) * .46 };
-  });
-  let nextBurst = 0;
+  // [section, surface point, outward direction] in the unscaled hull frame.
+  const sites = ring ? [
+    [0,[0,0,-31],[0,0,-1]], [1,[-45,9,-26],[-1,.7,-.4]], [2,[51,9,-14],[1,1,0]],
+    [3,[0,20,9],[0,1,0]], [4,[3,4,63],[0,.4,1]], [1,[-53,-7,11],[-1,-1,0]],
+    [2,[35,8,42],[.7,1,.4]], [0,[0,-15,-11],[0,-1,-.4]]
+  ] : [
+    [0,[0,0,-74],[0,0,-1]], [1,[-26,9,-14],[-1,.8,-.4]], [2,[43,8,18],[1,1,0]],
+    [3,[0,25,27],[0,1,0]], [4,[22,1,48],[0,.3,1]], [0,[8,5,-44],[.2,1,0]],
+    [1,[-46,-5,17],[-1,-.6,0]], [3,[0,13,-10],[0,1,-.2]]
+  ];
+  const vents = sites.map(([index,p,n])=>({
+    section:sections[index], point:new THREE.Vector3(...p), normal:new THREE.Vector3(...n)
+  }));
+  const jets = createEruptions(root.parent,texture,finale ? 9 : 5);
+  const origin = new THREE.Vector3(), facing = new THREE.Quaternion();
+  const twist = new THREE.Quaternion(), angles = new THREE.Euler();
+  const point = new THREE.Vector3(), axis = new THREE.Vector3();
+  const motion = [[0,-13,-49],[-49,11,-10],[44,-21,14],[3,22,3],[-8,-10,51]];
+  const spin = [[-.52,.15,.18],[.09,-.39,.84],[-.28,.29,-.64],[.26,.18,.12],[.62,-.28,-.1]];
+  let nextBurst, beat;
   function reset() {
     view.armorShell.visible = true;
     if (view.fittings) view.fittings.visible = true;
-    fireworks?.reset();
-    for (const { group, anchor } of sections) {
-      group.visible = false;
+    jets.reset();
+    for (const {group,anchor} of sections) {
+      group.visible=false;
       group.position.copy(anchor);
       group.quaternion.identity();
     }
-    fires.forEach((fire) => { fire.visible = false; });
-    fragments.forEach(({ mesh }) => { mesh.visible = false; });
     nextBurst = 0;
+    beat = finale ? 0 : 1+pattern*3;
   }
   function start() {
     reset();
@@ -307,56 +294,40 @@ export function createShipBreakup(view, texture, pattern = 0, duration = 5) {
     for (const gun of view.guns) gun.muzzle.visible = false;
   }
   function draw(age, burst) {
-    fireworks?.draw(age);
-    if (age >= duration) {
-      if (root.visible) { burst(root.position, 114); fireworks?.pop(root.position, 130, age); }
-      root.visible = false;
-      return true;
-    }
-    const t = age / duration;
-    const fall = t * (.4 + .6*t);
-    const d = pattern === 1 ? -1 : 1;
-    root.position.copy(origin).add(worldFire.set(d * fall * (pattern === 2 ? 49 : 110), -fall * (pattern === 2 ? 69 : 134), -(t * 30 + fall * 28)));
-    twist.setFromEuler(angles.set(-t * (pattern === 1 ? .75 : .27), d * t * .41, d * t * .79));
+    const t = Math.min(1,age/duration), fall = t*(.4+.6*t);
+    const d = pattern===1 ? -1 : 1;
+    root.position.copy(origin).add(point.set(d*fall*(finale?49:110),-fall*(finale?69:134),-(t*30+fall*28)));
+    twist.setFromEuler(angles.set(-t*(pattern === 1 ? .75 : .27),d*t*.41,d*t*.79));
     root.quaternion.copy(facing).multiply(twist);
-    if (finale && t >= .33) {
-      if (view.armorShell.visible) {
-        fireworks.pop(root.position, 113, age);
-        view.armorShell.visible = false;
-        view.fittings.visible = false;
-      }
-      for (const [i, { group, anchor }] of sections.entries()) {
-        const peel = Math.max(0, t - .33 - i * .035);
-        group.visible = true;
-        group.position.copy(anchor).add(worldFire.set((i - 2) * peel * 41, (i % 2 ? 1 : -1) * peel * 24, (i < 3 ? -1 : 1) * peel * (49 + i * 6)));
-        group.rotation.set(peel * (.8 + i * .25), peel * (i - 2) * .51, peel * (i % 2 ? .8 : -.7));
-      }
+    if (finale && t>=.33) {
+      view.armorShell.visible = view.fittings.visible = false;
+      sections.forEach(({group,anchor},i)=>{
+        const peel = Math.max(0,(t-.33-i*.032)*1.64);
+        group.visible=true;
+        group.position.copy(anchor).addScaledVector(point.fromArray(motion[i]),peel*(.65+.35*peel));
+        group.rotation.set(spin[i][0]*peel,spin[i][1]*peel,spin[i][2]*peel);
+      });
     }
-    fires.forEach((fire, i) => {
-      fire.visible = true;
-      const pulse = .64 + .19 * Math.sin(age * (13.8 + i) + i * 4) + .14 * Math.sin(age * 29 + i * 5);
-      fire.material.opacity = Math.min(1, .43 + pulse * .54 + t * .13);
-      fire.scale.set((29 + i * 3 + t * 18) * pulse, (38 + i * 4 + t * 21) * pulse, 1);
-      fire.material.rotation = (pattern === 1 ? -.44 : .53) + i * 1.79 + .19 * Math.sin(age * 3 + i);
-    });
-    for (const [i, part] of fragments.entries()) {
-      const elapsed = age - part.delay;
-      part.mesh.visible = elapsed >= 0 && elapsed < (pattern === 2 ? 4 : 7) + (i % 3);
-      if (!part.mesh.visible) continue;
-      part.mesh.position.copy(part.origin).addScaledVector(part.velocity, elapsed);
-      part.mesh.rotation.set(elapsed * (.7 + i * .13), elapsed * .8, elapsed * 1.1);
+    if (age>=nextBurst && root.visible) {
+      const vent = vents[beat++%vents.length];
+      const section = vent.section;
+      const part = section ? section.group : hull;
+      point.copy(vent.point);
+      if (section) point.sub(section.anchor);
+      part.localToWorld(point);
+      axis.copy(vent.normal).transformDirection(part.matrixWorld);
+      jets.pop(point,axis,(finale ? 22+15*t : 30)*view.hullScale,age,false,part);
+      // Retain sparks and audio without stacking a generic fire sprite.
+      burst(point,19);
+      nextBurst=age+(finale ? .35-.17*t : .74-.36*t);
     }
-    if (age >= nextBurst) {
-      const i = Math.floor(nextBurst * 4.7 + pattern) % fires.length;
-      fires[i].getWorldPosition(worldFire);
-      burst(worldFire, t > .84 ? 105 : 55);
-      fireworks?.pop(worldFire, 48 + t * 57, age);
-      nextBurst = age + (.43 + i * .17) * (1.1 - t * .5);
-    }
-    return false;
+    jets.draw(age);
+    if (t>=1) root.visible=false;
+    return t>=1;
   }
-  return { start, draw, reset };
+  return {start,draw,reset};
 }
+
 
 export const WINGMEN = 7;
 const WINGMEN_TUNING = {

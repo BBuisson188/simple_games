@@ -13,7 +13,9 @@ registerHooks({
 const { Object3D, PerspectiveCamera, Quaternion, Vector3 } = await import(three);
 const { createPatrol, getDifficulty, JUMP_AFTERGLOW, JUMP_SECONDS, TRENCH_FIGHTER_POOL } = await import("../games/starfighter-3d/patrol.js");
 const { createFighterJumps } = await import("../games/starfighter-3d/jump-view.js");
-const { EXHAUST_Z, TRENCH_START_Z } = await import("../games/starfighter-3d/trench.js");
+const { createTrench, EXHAUST_Z, TRENCH_START_Z } = await import("../games/starfighter-3d/trench.js");
+const { FLIGHT_PROFILES } = await import("../games/starfighter-3d/flight.js");
+const { createEruptions } = await import("../games/starfighter-3d/aftermath.js");
 const { createManeuver, levelAttitude } = await import("../games/starfighter-3d/maneuvers.js");
 const { createHoth, hothSnow } = await import("../games/starfighter-3d/hoth.js");
 const { Ray, Scene, Matrix4 } = await import(three);
@@ -52,9 +54,9 @@ test("enemy variants share painted meshes and keep the mobile rendering budget",
   }
 });
 
-test("all 108 asteroid colliders keep one shared mipmapped surface across distance changes", () => {
+test("all 124 asteroid colliders share a mipmapped surface and stay within the belt", () => {
   const scene = new Scene(), belt = createRocks(scene);
-  assert.equal(belt.rocks.length, 108);
+  assert.equal(belt.rocks.length, 124);
   const camera = new PerspectiveCamera(61, 1, .2, 3600);
   const first = belt.rocks[0], start = first.position.clone();
   const map = scene.children[0].material.map;
@@ -69,10 +71,34 @@ test("all 108 asteroid colliders keep one shared mipmapped surface across distan
     assert.ok(first.position.equals(start));
     assert.equal(first.radius, 37);
   }
+  const [a,b] = belt.rocks.slice(108);
+  const separation = t => {
+    belt.move(t);
+    return a.position.distanceTo(b.position) - a.radius - b.radius;
+  };
+  const meet = 1/.19;
+  assert.ok(separation(meet-1)>0);
+  assert.ok(Math.abs(separation(meet))<1e-6);
+  assert.ok(separation(meet+1)>0);
+  assert.ok(!first.position.equals(start));
+  for (let t=0;t<600;t+=3) {
+    belt.move(t);
+    for (const rock of belt.rocks) assert.ok(rock.position.distanceTo(rock.home)<48);
+  }
+  belt.move(0);
+  assert.ok(first.position.equals(start));
   let disposed = 0;
   map.addEventListener("dispose", () => disposed++);
   disposeFlightMaterials(scene);
   assert.equal(disposed, 1);
+});
+
+test("Jedi trades a little turn and fire rate for speed and aim assistance", () => {
+  const { jedi, rebel } = FLIGHT_PROFILES;
+  for (const ratio of [jedi.cruise/rebel.cruise, jedi.boost/rebel.boost, jedi.assist/rebel.assist,
+    rebel.turn/jedi.turn, jedi.interval/rebel.interval]) {
+    assert.ok(ratio>1 && ratio<1.15);
+  }
 });
 
 test("Jedi Fighter stays within the mobile budget and keeps the original weapon and boost positions", async () => {
@@ -456,6 +482,81 @@ test("Hoth has four different clear torpedo approaches, eight independent guns, 
   const belowGround = new Vector3(5, -100, 0);
   assert(battlefield.separateShip(belowGround));
   assert(belowGround.y > hothSnow(5, 0));
+});
+
+test("Hoth batteries only take return fire outside player range; attrition never kills a walker", () => {
+  const scene = new Scene(), hoth = createHoth(scene), ship = new Object3D(), speed = new Vector3();
+  let shots = 0;
+  const tick = seconds => {
+    for (let i=0;i<seconds*20;i++) hoth.update(.05, ship, speed, () => shots++, assert.fail);
+  };
+  assert.equal(hoth.batteries.length,6);
+  ship.position.set(0,64,-518);
+  tick(12);
+  assert.ok(shots>0);
+  assert.ok(hoth.batteries.every(b=>b.hits===0));
+  hoth.reset();
+  shots=0;
+  ship.position.set(1500,800,200);
+  tick(12);
+  assert.equal(hoth.batteries.filter(b=>b.destroyed).length,1);
+  assert.ok(hoth.batteries.every(b=>new Vector3(0,1,0).applyQuaternion(b.aim).y>.94));
+  tick(63);
+  assert.ok(hoth.batteries.every(b=>b.destroyed && b.hits===3));
+  assert.equal(shots,0);
+  assert.equal(hoth.remaining,4);
+  assert.ok(hoth.guns.every(gun=>gun.hits===0 && gun.model.visible));
+  hoth.reset();
+  assert.ok(hoth.batteries.every(b=>!b.destroyed && b.hits===0 && b.burning===null));
+  for (const gun of hoth.guns) {
+    hoth.hitGun(gun);
+    hoth.hitGun(gun);
+  }
+  tick(12);
+  assert.ok(hoth.batteries.every(b=>b.hits===0));
+  disposeFlightMaterials(scene);
+});
+
+test("surface bursts follow moving armor within two capped batches and expire", () => {
+  const scene=new Scene(), anchor=new Object3D(), up=new Vector3(0,1,0);
+  const jets=createEruptions(scene,fireTexture(),2);
+  for(let i=0;i<12;i++) jets.pop(new Vector3(),up,10,0,false,anchor);
+  anchor.position.x=90;
+  jets.draw(.3);
+  assert.equal(scene.children.length,2);
+  const [clouds,debris]=scene.children;
+  assert.equal(clouds.count,10);
+  assert.equal(debris.count,20);
+  assert.ok(clouds.instanceMatrix.array[12]>89);
+  assert.ok(debris.instanceMatrix.array[12]<10);
+  jets.draw(2);
+  assert.ok(scene.children.every(mesh=>!mesh.visible));
+  disposeFlightMaterials(scene);
+});
+
+test("station ruptures start at the port, switch to the wide shot and reset cleanly", () => {
+  const scene = new Scene(), trench = createTrench(scene,fireTexture()), camera = new PerspectiveCamera();
+  const bursts = [];
+  const step = dt => {
+    trench.update(dt,null,null,assert.fail,point=>bursts.push(point.clone()));
+    trench.draw(camera);
+  };
+  trench.start();
+  trench.defeat();
+  step(.1);
+  assert.ok(bursts[0].equals(trench.subject));
+  step(.5);
+  assert.ok(bursts[1].y>0 && bursts[1].z>EXHAUST_Z);
+  step(4.5);
+  const fire=scene.getObjectsByProperty("name","Surface fire");
+  assert.equal(fire.filter(mesh=>mesh.visible).length,1);
+  assert.ok(fire.find(mesh=>mesh.visible).parent!==scene);
+  step(2);
+  assert.equal(trench.phase,"defeated");
+  trench.reset();
+  assert.ok(fire.every(mesh=>!mesh.visible));
+  assert.equal(trench.phase,"idle");
+  disposeFlightMaterials(scene);
 });
 
 test("Hoth emits servo and footfall events from its moving legs and distant artillery", () => {

@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { armor, glow, makeCraftBatch, plateFinish } from "./craft-geometry.js";
-import { createBlastPool } from "./aftermath.js";
+import { createEruptions } from "./aftermath.js";
 
 export const TRENCH_HALF = 43;
 export const TRENCH_FLOOR = -47;
@@ -94,95 +94,139 @@ function stationDeck(scene) {
   return { deck, panels, shadow, lamps };
 }
 
-function wideStation(scene, texture, fire) {
+function wideStation(scene, fire) {
   const root = new THREE.Group();
-  scene.add(root);
-  const skin = plateFinish(armor("#526170", .43, .53), 49, .9);
-  const parts = [];
-  // Stagger the seams between bands so the shell ruptures into plates rather than petals.
-  const bandEdges = [0, .78, 1.60, 2.34, Math.PI];
-  for (let i = 0; i < 28; i++) {
-    const band = Math.floor(i / 7);
-    const a = ((i % 7) + (band % 2) * .49) * Math.PI * 2 / 7;
-    const polar = bandEdges[band];
-    const polarSpan = bandEdges[band + 1] - polar;
-    const group = new THREE.Group();
-    const section = new THREE.Mesh(new THREE.SphereGeometry(300, 11, 10, a, Math.PI * 2 / 7 - .012, polar, polarSpan - .009), skin);
-    group.add(section);
-    root.add(group);
-    const latitude = polar + polarSpan * .5;
-    parts.push({ group, direction: new THREE.Vector3(-Math.cos(a + .41) * Math.sin(latitude), Math.cos(latitude), Math.sin(a + .41) * Math.sin(latitude)) });
-  }
-  const fireball = new THREE.Mesh(new THREE.SphereGeometry(1, 29, 22), new THREE.ShaderMaterial({
-    toneMapped: false, uniforms: { energy: { value: 0 }, beat: { value: 0 }, cloud: { value: fire } },
-    vertexShader: `varying vec3 v; void main(){v=normal;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-    fragmentShader: `varying vec3 v; uniform float energy; uniform float beat; uniform sampler2D cloud;
-      void main(){
-        vec3 p=normalize(v);
-        vec2 q=(viewMatrix * vec4(p,0.)).xy;
-        vec3 flame=texture2D(cloud,.5+q*.33+vec2(.06*sin(beat*3.),.04*cos(beat*4.))).rgb;
-        float boil=texture2D(cloud,.5+q.yx*.24+vec2(.05*cos(beat*2.),p.z*.14)).g;
-        vec3 hot=flame+vec3(.61,.11,.013)+vec3(1.,.72,.34)*boil;
-        gl_FragColor=vec4(hot*energy,1.);
-        #include <colorspace_fragment>
-      }`
-  }));
-  root.add(fireball);
-  const embers = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), glow("#ff9853"), 68);
-  const emberShape = new THREE.Object3D();
-  const emberColor = new THREE.Color();
-  embers.frustumCulled = false;
-  root.add(embers);
-  const shock = new THREE.Mesh(new THREE.TorusGeometry(1, .019, 8, 80), new THREE.MeshBasicMaterial({
-    color: "#ffc684", transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false
-  }));
-  const flash = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, color: "#ffc37f", transparent: true,
-    depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
-  root.add(shock, flash);
   root.visible = false;
-  const ahead = new THREE.Vector3();
-  const right = new THREE.Vector3();
-  return {
-    reset() { root.visible = false; },
-    draw(camera, age) {
-      root.visible = true;
-      ahead.copy(FORWARD).applyQuaternion(camera.quaternion);
-      right.set(1, 0, 0).applyQuaternion(camera.quaternion);
-      root.position.copy(camera.position).addScaledVector(ahead, 1070).addScaledVector(right, 150);
-      const breakTime = Math.max(0, age - .21);
-      parts.forEach(({ group, direction }, i) => {
-        group.position.copy(direction).multiplyScalar(breakTime * (29 + (i % 4) * 14));
-        group.rotation.set(breakTime * .14 * Math.sin(i), breakTime * (i % 7 - 3) * .072, breakTime * .2 * Math.cos(i));
-      });
-      fireball.scale.setScalar(112 + breakTime * 83);
-      fireball.material.uniforms.energy.value = Math.max(.16, 1.18 - breakTime * .34);
-      fireball.material.uniforms.beat.value = age;
-      for (let i = 0; i < embers.count; i++) {
-        const belt = i * 2.39996;
-        const y = (i % 17) / 8 - 1;
-        const spread = 125 + breakTime * (91 + (i * 19) % 216);
-        const radius = Math.sqrt(1 - y*y);
-        emberShape.position.set(Math.cos(belt) * radius * spread, y * spread, Math.sin(belt) * radius * spread);
-        emberShape.scale.setScalar((2.5 + i % 7) * Math.max(.2, 1 - breakTime * .28));
-        emberShape.updateMatrix();
-        embers.setMatrixAt(i, emberShape.matrix);
-        embers.setColorAt(i, emberColor.setRGB(1, .74 + i % 3 * .09, .63));
+  scene.add(root);
+  // Shared, slightly irregular edges fit tightly before the rupture. Each
+  // plate gets dark side walls and a hot cut edge, all in one draw call.
+  // Project a subdivided cube into a sphere so the debris reads as slabs
+  // of plating, not the triangles used to render it.
+  const base = new THREE.BoxGeometry(2,2,2,6,6,6);
+  const src = base.attributes.position;
+  const positions = [], centers = [], depth = [], seeds = [];
+  const inside = new THREE.Vector3(), mid = new THREE.Vector3();
+  const ignition = new THREE.Vector3(-85,67,276);
+  const breaches = [{delay:.1,at:ignition.clone().setLength(315),axis:ignition.clone().normalize()}];
+  for (let i=0;i<base.index.count;i+=6) {
+    const corners = [0,1,4,2].map(j=>{
+      const p = new THREE.Vector3().fromBufferAttribute(src,base.index.getX(i+j)).normalize();
+      const {x,y,z} = p;
+      p.x+=.055*Math.sin(y*48+z*33);
+      p.y+=.056*Math.sin(z*74+x*37);
+      p.z+=.049*Math.cos(x*61-y*18);
+      return p.normalize().multiplyScalar(300);
+    });
+    mid.copy(corners[0]).add(corners[1]).add(corners[2]).add(corners[3]).setLength(300);
+    const seed = (i*.75487766)%1;
+    const delay = .12 + .002*mid.distanceTo(ignition) + seed*.24;
+    if (mid.z>0 && (i/6+Math.floor(i/36))%3===0) {
+      const axis=mid.clone().normalize();
+      breaches.push({delay,at:axis.clone().multiplyScalar(322),axis});
+      if (seed>.57) {
+        // Secondary flashes along the path of outward-moving plates.
+        breaches.push({delay:delay+.62,at:axis.clone().multiplyScalar(335+seed*110),axis});
       }
-      embers.instanceMatrix.needsUpdate = true;
-      embers.instanceColor.needsUpdate = true;
-      flash.scale.setScalar(160 + breakTime * 155);
-      flash.material.opacity = .85 * Math.exp(-breakTime * .86);
-      shock.quaternion.copy(camera.quaternion);
-      shock.scale.setScalar(108 + breakTime * 290);
-      shock.material.opacity = Math.max(0, .84 - breakTime * .3);
+    }
+    function vertex(point,cut=0) {
+      positions.push(point.x,point.y,point.z);
+      centers.push(mid.x,mid.y,mid.z);
+      depth.push(cut);
+      seeds.push(seed,delay);
+    }
+    for (let j=0;j<4;j++) {
+      const a=corners[j], b=corners[(j+1)%4];
+      vertex(a); vertex(b); vertex(mid);
+      inside.copy(b).multiplyScalar(.9);
+      vertex(a,.02); vertex(b,.02); vertex(inside,1);
+      vertex(a,.02); vertex(inside,1); vertex(inside.copy(a).multiplyScalar(.9),1);
+      vertex(inside,1); vertex(inside.copy(b).multiplyScalar(.9),1); vertex(inside.copy(mid).multiplyScalar(.9),1);
+    }
+  }
+  base.dispose();
+  breaches.sort((a,b)=>a.delay-b.delay);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position",new THREE.Float32BufferAttribute(positions,3));
+  geometry.setAttribute("pivot",new THREE.Float32BufferAttribute(centers,3));
+  geometry.setAttribute("cut",new THREE.Float32BufferAttribute(depth,1));
+  geometry.setAttribute("timing",new THREE.Float32BufferAttribute(seeds,2));
+  const skin = new THREE.ShaderMaterial({
+    side:THREE.DoubleSide, uniforms:{ age:{value:0} },
+    vertexShader:`
+      attribute vec3 pivot;
+      attribute vec2 timing;
+      attribute float cut;
+      uniform float age;
+      varying vec3 hull;
+      varying vec3 state;
+      void main(){
+        float t=max(0.,age-timing.y);
+        vec3 axis=normalize(pivot);
+        vec3 spin=normalize(vec3(axis.y-.41,-axis.x,.1+timing.x));
+        float angle=t*(timing.x-.45)*3.3;
+        vec3 p=position-pivot;
+        p=p*cos(angle)+cross(spin,p)*sin(angle)+spin*dot(spin,p)*(1.-cos(angle));
+        p*=1.-smoothstep(.16+timing.x*.29,1.25+timing.x*.49,t);
+        vec3 drift=axis*(44.+timing.x*215.) + spin*(timing.x-.5)*135.;
+        hull=position;
+        state=vec3(cut,age-timing.y,timing.x);
+        gl_Position=projectionMatrix*modelViewMatrix*vec4(pivot+p+drift*t,1.);
+      }`,
+    fragmentShader:`
+      varying vec3 hull;
+      varying vec3 state;
+      void main(){
+        vec3 n=normalize(hull);
+        float sun=.25+.75*max(0.,dot(n,vec3(-.64,.55,.53)));
+        float belt=smoothstep(3.,5.,abs(hull.y));
+        vec2 panel=hull.xy*vec2(.046,.138);
+        panel.x+=fract(floor(panel.y)*.37);
+        float blocks=fract(dot(floor(panel),vec2(.357,.719)));
+        float seams=smoothstep(.01,.12,fract(panel.y));
+        vec3 metal=vec3(.51,.59,.69)*sun*(.82+.16*blocks)*(.24+.76*belt)*(.78+.22*seams);
+        float heat=smoothstep(-.16,.08,state.y)*(1.-smoothstep(.12,1.36,state.y));
+        vec3 molten=vec3(1.,.36,.056)*heat;
+        float rim=1.-state.x;
+        vec3 color=state.x>.001 ? vec3(.058,.047,.055)+molten*(1.5*rim*rim+.19) : metal+molten*.27;
+        gl_FragColor=vec4(color,1.);
+      }`
+  });
+  const shell = new THREE.Mesh(geometry,skin);
+  shell.frustumCulled=false;
+  root.add(shell);
+  const jets = createEruptions(root,fire,14);
+  const shock = new THREE.Mesh(new THREE.RingGeometry(.978,1,80),new THREE.MeshBasicMaterial({
+    color:"#ffd99f", transparent:true, depthWrite:false, blending:THREE.AdditiveBlending
+  }));
+  root.add(shock);
+  const ahead = new THREE.Vector3(), right = new THREE.Vector3();
+  let cursor;
+  return {
+    reset() { root.visible=false; cursor=0; jets.reset(); },
+    draw(camera, age) {
+      root.visible=true;
+      ahead.copy(FORWARD).applyQuaternion(camera.quaternion);
+      right.set(1,0,0).applyQuaternion(camera.quaternion);
+      root.position.copy(camera.position).addScaledVector(ahead,1070).addScaledVector(right,150);
+      root.quaternion.copy(camera.quaternion);
+      skin.uniforms.age.value=age;
+      while (cursor<breaches.length && age>=breaches[cursor].delay-.1) {
+        const {at,axis,delay}=breaches[cursor++];
+        jets.pop(at,axis,113+cursor%4*26,delay-.1);
+      }
+      jets.draw(age);
+      shock.scale.setScalar(270+Math.max(0,age-.7)*330);
+      shock.material.opacity=.83*THREE.MathUtils.smoothstep(age,.65,.88)*(1-THREE.MathUtils.smoothstep(age,.94,2));
+      shock.rotation.x=1.26;
     }
   };
 }
 
+
 export function createTrench(scene, texture, tuningRate = 1, fire = texture) {
   const { deck, panels, shadow, lamps } = stationDeck(scene);
-  const fireworks = createBlastPool(scene, fire);
-  const wide = wideStation(scene, texture, fire);
+  const fireworks = createEruptions(scene, fire);
+  const wide = wideStation(scene, fire);
   const velocity = new THREE.Vector3();
   const aim = new THREE.Vector3();
   const subject = new THREE.Vector3();
@@ -304,14 +348,17 @@ export function createTrench(scene, texture, tuningRate = 1, fire = texture) {
   function update(dt, ship, playerVelocity, fire, burst) {
     if (phase === "crashing") {
       crashAge += dt;
-      fireworks.draw(crashAge);
       if (crashAge >= nextBoom && crashAge < 4.1) {
         const step = blastIndex++;
-        flarePoint.copy(subject).add(hit.set(Math.sin(step * 2.4) * (step * 5 + 6), step < 2 ? 0 : 1.8, (step % 2 ? 1 : -1) * (step * 21 + 5)));
-        fireworks.pop(flarePoint, 64 + step * 7, crashAge);
-        burst(flarePoint, 106 + step * 2);
+        const side = step%2 ? 1 : -1;
+        if (step===0) flarePoint.copy(subject);
+        else flarePoint.set(side*(TRENCH_HALF+7+step%3*12),2,EXHAUST_Z+step*32);
+        fireworks.pop(flarePoint,step ? UP : hit.set(0,.6,1),step ? 51+step*3 : 47,crashAge);
+        burst(flarePoint, 66);
         nextBoom = crashAge + Math.max(.16, .46 - step * .033);
       }
+      if (crashAge<4.35) fireworks.draw(crashAge);
+      else fireworks.reset();
       if (crashAge >= 7) phase = "defeated";
       return;
     }

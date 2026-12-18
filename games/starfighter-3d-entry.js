@@ -17,7 +17,7 @@ export function renderStarfighter3D() {
         <p>Start at Stage 1 for a ranked run. Retry keeps the points you brought into the stage. Jumping straight to a later stage is practice.</p>
         <p class="sf3-controls-copy">Touch: drag the stick to steer. Hold Fire or Boost with your right thumb.<br>
           Keyboard: arrows or WASD to steer, Q/E to roll, Space to fire, Shift to boost, T to launch a locked torpedo.<br>
-          Tap the ship's maneuver (R) for a special turn, or Level (L) to fly upright without changing heading.</p>
+          Tap the ship's maneuver (R) for a special turn, or Self-Level (L) to fly upright without changing heading.</p>
         <div class="sf3-start-row">
           <label class="sf3-difficulty"><span id="sf3-fighter-label">Your ship</span>
             <select class="sf3-button" data-sf3-fighter aria-labelledby="sf3-fighter-label">
@@ -84,7 +84,7 @@ export function renderStarfighter3D() {
       <div class="sf3-edge" data-sf3-edge aria-hidden="true" hidden></div>
       <div class="sf3-touch">
         <div class="sf3-stick" data-sf3-stick aria-hidden="true"><span></span></div>
-        <button class="sf3-button sf3-level" type="button" data-sf3-level aria-keyshortcuts="L">Level</button>
+        <button class="sf3-button sf3-level" type="button" data-sf3-level aria-keyshortcuts="L">Self-Level</button>
         <button class="sf3-button sf3-maneuver" type="button" data-sf3-maneuver aria-keyshortcuts="R" disabled>
           <span data-sf3-maneuver-label>Snap Turn</span><small data-sf3-maneuver-status></small>
         </button>
@@ -175,8 +175,8 @@ export function mountStarfighter3D(panel) {
   }
   function updateFighterHelp() {
     find("maneuver-help").textContent = fighter.value === "rebel"
-      ? "Rebel Fighter · Half-loop: Climb over the top, roll upright, and fly back the way you came."
-      : "Jedi Fighter · Snap Turn: Steer left or right, then snap 110° into the turn.";
+      ? "Rebel Fighter · Tighter turns and faster laser fire. Half-loop: climb and roll upright to reverse course."
+      : "Jedi Fighter · Higher speed and stronger aim assist. Snap Turn: steer left or right to pivot 110°.";
   }
   const immersive = createImmersiveGameplay(surface, { orientation: "landscape" });
   const events = new AbortController();

@@ -1,5 +1,7 @@
 import * as THREE from "three";
 import { armor, glow, loft, makeCraftBatch, paintedMetal, plateFinish } from "./craft-geometry.js";
+import { createTracers, fireTexture } from "./combat-view.js";
+import { createEruptions } from "./aftermath.js";
 
 export const HOTH_CENTER_Z = -330;
 export const HOTH_REACH = 540;
@@ -13,7 +15,6 @@ export const HOTH_TARGETS = [
 const placements = [[-106, -305], [125, -420], [-235, -615], [205, -735]];
 const up = new THREE.Vector3(0, 1, 0);
 const forward = new THREE.Vector3(0, 0, 1);
-const unitBox = [1, 1, 1];
 
 export function hothSnow(x, z) {
   const ripples = 1.9 * Math.sin(x * .025 + z * .017) + 1.7 * Math.cos(z * .021 - x * .013);
@@ -88,7 +89,152 @@ function cylinder(batch, material, radius, length, position, rotation, open = fa
   batch.put(material, new THREE.CylinderGeometry(radius, radius, length, 8, 1, open), position, rotation);
 }
 
-export function createHoth(scene, tuningRate = 1) {
+// Decorative artillery is deliberately separate from the player's projectile,
+// targeting, scoring and damage systems. Only these six mounts count hits.
+function createDefense(scene, batteries, walkers, paint, lamps, effects) {
+  const b = makeCraftBatch(paint,.055);
+  const metal = new THREE.Color("#b8c9d6"), dark = new THREE.Color("#334055");
+  b.put(dark,new THREE.CylinderGeometry(11,14,5,10),[0,-4,0]);
+  b.put(metal,loft([[-9,0,0,7,4],[-4,0,1,12,6],[6,0,1,11,5],[10,0,0,9,3]],8,.36));
+  b.box(dark,[14,8,10],[0,1,7]);
+  for (const s of [-1,1]) {
+    b.box(lamps,[1,1.5,6],[s*11.4,1,-1]);
+    cylinder(b,dark,2.1,23,[s*4,1,19],[Math.PI/2,0,0]);
+    cylinder(b,metal,2.65,5,[s*4,1,28],[Math.PI/2,0,0]);
+    b.box(lamps,[4,1.5,1],[s*4,0,-9]);
+  }
+  const mounts = b.compile().children.map(({geometry,material})=>{
+    const mesh = new THREE.InstancedMesh(geometry,material,batteries.length);
+    mesh.frustumCulled = false;
+    scene.add(mesh);
+    return mesh;
+  });
+  const tracers = createTracers(scene,10);
+  const shots = Array.from({length:10},()=>({from:new THREE.Vector3(), to:new THREE.Vector3(), active:false}));
+  const blue = new THREE.Color(.02,.69,1), red = new THREE.Color(1,.14,.01);
+  const p = new THREE.Vector3(), d = new THREE.Vector3(), q = new THREE.Quaternion();
+  const unit = new THREE.Vector3(1,1,1), matrix = new THREE.Matrix4();
+  let cursor, salvo, nextShot, retaliation, nextReturn, target;
+  function armorPoint(out,part,leg) {
+    // Front knees or the front plate below the neck, never a weapon or port.
+    return (leg ? out.set(0,0,4) : out.set(9,58,23)).applyMatrix4(part.matrixWorld);
+  }
+  function track(base) {
+    base.part = base.leg < 0 ? base.walker.chassis : base.walker.legs[base.leg].knee;
+    armorPoint(p,base.part,base.leg>=0);
+    return q.setFromRotationMatrix(matrix.lookAt(p,base.position,up));
+  }
+  function drawMounts() {
+    let n = 0;
+    for (const base of batteries) {
+      if (base.destroyed) continue;
+      matrix.compose(base.position,base.aim,unit);
+      for (const mesh of mounts) mesh.setMatrixAt(n,matrix);
+      n++;
+    }
+    for (const mesh of mounts) {
+      mesh.count = n;
+      mesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+  function reset() {
+    cursor = salvo = retaliation = 0;
+    nextShot = .35; nextReturn = 2.5;
+    target = batteries[0];
+    for (const [i,base] of batteries.entries()) {
+      base.hits = 0; base.destroyed = false; base.burning = null;
+      base.walker = walkers[i%walkers.length];
+      base.leg = i%3===0 ? -1 : i%2 ? 1 : 3;
+      base.aim.copy(track(base));
+    }
+    for (const shot of shots) shot.active = false;
+    tracers.flush(0);
+    drawMounts();
+  }
+  function aimAtBase(gun) {
+    if (!target) return;
+    gun.model.lookAt(target.position);
+    gun.muzzle.getWorldPosition(gun.barrel);
+  }
+  function launch(from,object,hostile,time,cue,leg=false) {
+    const shot = shots[cursor++%shots.length];
+    shot.active = true;
+    shot.from.copy(from);
+    shot.hostile = hostile;
+    shot.object = object;
+    shot.born = time;
+    shot.leg = leg;
+    const end = hostile ? object.position : armorPoint(shot.to,object,leg);
+    shot.duration = Math.max(.22,from.distanceTo(end)/550);
+    cue?.("artillery",from,.72);
+  }
+  function update(dt,time,ship,cue) {
+    const active = walkers.filter(w=>w.fall<0);
+    for (const base of batteries) {
+      if (base.destroyed) continue;
+      if (base.burning !== null) {
+        if (time-base.burning > .85) {
+          base.destroyed = true;
+          effects.pop(base.position,up,42,time);
+          cue?.("breakup",base.position,.84);
+        }
+        continue;
+      }
+      if (!active.length) continue;
+      if (base.walker.fall>=0) base.walker = active[salvo%active.length];
+      base.aim.slerp(track(base),1-Math.exp(-6*dt));
+    }
+    drawMounts();
+    if (active.length && time>=nextShot) {
+      for (let i=0;i<batteries.length;i++) {
+        const base = batteries[salvo++%batteries.length];
+        if (base.burning!==null) continue;
+        const round = Math.floor((salvo-1)/batteries.length);
+        p.set((salvo+round)%2 ? 4 : -4,1,31).applyQuaternion(base.aim).add(base.position);
+        launch(p,base.part,false,time,cue,base.leg>=0);
+        base.leg = base.leg===3 ? -1 : base.leg+2;
+        base.walker = active[(salvo+round)%active.length];
+        break;
+      }
+      nextShot = time+.46;
+    }
+    if (active.length && target && time>=nextReturn) {
+      for (let i=0;i<active.length;i++) {
+        const w = active[(retaliation+i)%active.length];
+        const gun = w.guns.find(g=>g.model.visible && !g.charging && g.position.distanceToSquared(ship.position)>=445**2);
+        if (!gun) continue;
+        launch(gun.barrel,target,true,time,cue);
+        retaliation++;
+        nextReturn = time+3.5;
+        break;
+      }
+    }
+    for (const shot of shots) {
+      if (!shot.active) continue;
+      const {from,to,object,hostile} = shot;
+      if (hostile) to.copy(object.position);
+      else armorPoint(to,object,shot.leg);
+      const t = (time-shot.born)/shot.duration;
+      d.subVectors(to,from).normalize();
+      if (t<1) {
+        tracers.add(p.lerpVectors(from,to,t),q.setFromUnitVectors(up,d),hostile ? red : blue,2.4,33);
+        continue;
+      }
+      shot.active = false;
+      cue?.("artilleryImpact",to,.61);
+      effects.pop(to,d.negate(),hostile ? 15 : 12,time,true);
+      if (hostile && ++object.hits===3) {
+        object.burning = time;
+        effects.pop(to,up,23,time);
+        target = batteries.find(base=>base.burning===null);
+      }
+    }
+    tracers.flush(time);
+  }
+  return { reset,aimAtBase,update };
+}
+
+export function createHoth(scene, tuningRate = 1, fireMap = fireTexture()) {
   const sky = buildLandscape(scene);
   const armorSkin = plateFinish(armor("#a5b1bf", .35, .58, .04), 12, .65);
   const steel = armor("#586577", .37, .57, .04);
@@ -96,21 +242,26 @@ export function createHoth(scene, tuningRate = 1) {
   const bunkerSnow = armor("#c6d9ed", .02, .95, .04);
   const lamps = glow("#ffe3ae"), weakLight = glow("#89ffdb"), amber = glow("#ff8851");
   const battlefield = makeCraftBatch();
-  const batteries = [[-210, 70], [125, 55], [-46, -56], [245, -110]].map(([x, z], i) => {
+  const batteries = [[-210,70],[125,55],[-46,-56],[245,-110],[-317,-140],[34,-164]].map(([x, z], i) => {
     const y = hothSnow(x, z);
     battlefield.put(bunkerSnow, new THREE.CylinderGeometry(24, 66, 17, 8), [x, y + 1, z]);
     battlefield.put(steel, new THREE.CylinderGeometry(16, 25, 9, 6), [x, y + 8, z]);
+    // Recessed drive and scorched bearings exposed when the mount blows off.
+    battlefield.put(joints,new THREE.CylinderGeometry(12,13,2,10),[x,y+13,z]);
+    for (const side of [-1,1]) {
+      battlefield.box(joints,[4,5,8],[x+side*6,y+14,z]);
+      battlefield.box(amber,[1,1,6],[x+side*6,y+16.6,z]);
+    }
     battlefield.box(joints, [23, 12, 5], [x, y + 5, z + 26]);
     battlefield.box(lamps, [14, 1.6, .4], [x, y + 9, z + 28.6]);
     for (const side of [-1, 1]) {
       battlefield.beam(armorSkin, [x + side * 18, y + 5, z + 19], [x + side * 15, y + 14, z + 21], 5);
-      cylinder(battlefield, joints, 1.65, 22, [x + side * 3.5, y + 14, z - 9], [Math.PI * .44, 0, 0]);
     }
     if (i % 2 === 0) {
       battlefield.beam(joints, [x + 18, y + 9, z + 2], [x + 18, y + 42, z + 2], 1.0);
       battlefield.box(amber, [1.7, 1.7, 1.7], [x + 18, y + 42, z + 2]);
     }
-    return new THREE.Vector3(x, y + 16, z - 20);
+    return { position:new THREE.Vector3(x,y+18,z), aim:new THREE.Quaternion(), hits:0 };
   });
   for (let i = 0; i < 25; i++) {
     const x = (i - 12) * 20, z = -63 + 26 * Math.sin(i * .33), y = hothSnow(x, z);
@@ -139,8 +290,6 @@ export function createHoth(scene, tuningRate = 1) {
   const hit = new THREE.Vector3(), delta = new THREE.Vector3(), point = new THREE.Vector3();
   const foot = new THREE.Vector3();
   const subject = new THREE.Vector3();
-  const tracerGeometry = new THREE.BoxGeometry(...unitBox);
-  const tracerMaterials = [glow("#8cecff"), glow("#ff9d62")];
   const shadowGeometry = new THREE.PlaneGeometry(54, 86);
   shadowGeometry.rotateX(-Math.PI / 2);
   const shadowMaterial = new THREE.ShaderMaterial({
@@ -148,13 +297,7 @@ export function createHoth(scene, tuningRate = 1) {
     vertexShader: "varying vec2 xy; void main(){xy=uv*2.-1.; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}",
     fragmentShader: "varying vec2 xy; void main(){gl_FragColor=vec4(.18,.27,.38,.46*(1.-smoothstep(.19,1.,length(xy))));}"
   });
-  const tracers = Array.from({ length: 12 }, (_, i) => {
-    const mesh = new THREE.Mesh(tracerGeometry, tracerMaterials[i % 4 === 3 ? 1 : 0]);
-    mesh.visible = false;
-    scene.add(mesh);
-    return { mesh, from: new THREE.Vector3(), to: new THREE.Vector3(), age: 2 };
-  });
-  let clock, volley, nextVolley, phase, remaining, finale;
+  let clock, phase, remaining, finale;
   const plates = paintedMetal();
   const ivory = new THREE.Color("#dedbd4"), gray = new THREE.Color("#8491a0");
   const graphite = new THREE.Color("#3c4757"), red = new THREE.Color("#c34332");
@@ -266,6 +409,8 @@ export function createHoth(scene, tuningRate = 1) {
     return { root, chassis, legs, legMeshes, guns, port, x, z, i, fall: -1, nextBurst: 0, hull: new THREE.Box3(), head: new THREE.Box3() };
   });
   const guns = walkers.flatMap((walker) => walker.guns);
+  const eruptions = createEruptions(scene,fireMap);
+  const defense = createDefense(scene, batteries, walkers, plates, lamps, eruptions);
 
   const jointMatrix = new THREE.Matrix4();
   function positionWalker(walker, age, cue) {
@@ -320,7 +465,7 @@ export function createHoth(scene, tuningRate = 1) {
   }
 
   function reset() {
-    phase = "active"; remaining = walkers.length; clock = volley = finale = 0; nextVolley = .2;
+    phase = "active"; remaining = walkers.length; clock = finale = 0;
     for (const walker of walkers) {
       walker.fall = -1;
       for (const leg of walker.legs) leg.lifted = undefined;
@@ -332,7 +477,8 @@ export function createHoth(scene, tuningRate = 1) {
       }
       positionWalker(walker, 0);
     }
-    for (const tracer of tracers) { tracer.age = 2; tracer.mesh.visible = false; }
+    eruptions.reset();
+    defense.reset();
   }
 
   function canApproach(position, port) {
@@ -359,7 +505,8 @@ export function createHoth(scene, tuningRate = 1) {
     walker.nextBurst = .18;
     walker.port.model.visible = false;
     for (const gun of walker.guns) { gun.model.visible = false; gun.charging = 0; }
-    burst(port.position, 74);
+    eruptions.pop(port.position,port.normal,32,clock,false,walker.chassis);
+    burst(port.position, 19);
     if (--remaining) return false;
     subject.copy(port.position);
     phase = "crashing";
@@ -382,12 +529,15 @@ export function createHoth(scene, tuningRate = 1) {
     for (const walker of walkers) {
       if (walker.fall >= 0) {
         walker.fall += dt;
-        if (walker.fall >= walker.nextBurst && walker.fall < 3.7) {
-          point.copy(walker.root.position).add(delta.set(Math.sin(walker.fall * 8) * 12, 46 - walker.fall * 6, Math.cos(walker.fall * 6) * 19));
-          burst(point, 49);
-          walker.nextBurst += .35;
-        }
         positionWalker(walker, walker.impactAge ??= clock);
+        if (walker.fall >= walker.nextBurst && walker.fall < 3.7) {
+          const side = Math.floor(walker.nextBurst * 2.5) % 2 ? -1 : 1;
+          point.set(side*16,63,Math.cos(walker.fall*6)*16).applyMatrix4(walker.chassis.matrixWorld);
+          delta.set(side,.5,0).transformDirection(walker.chassis.matrixWorld);
+          eruptions.pop(point,delta,29,clock,false,walker.chassis);
+          burst(point, 19);
+          walker.nextBurst += .4;
+        }
         continue;
       }
       positionWalker(walker, clock, cue);
@@ -398,7 +548,7 @@ export function createHoth(scene, tuningRate = 1) {
           point.copy(ship.position).addScaledVector(velocity, .17);
           gun.model.lookAt(point);
           gun.muzzle.getWorldPosition(gun.barrel);
-        }
+        } else if (!gun.charging) defense.aimAtBase(gun);
         gun.cooldown -= dt;
         if (gun.charging > 0) {
           gun.charging = Math.max(0, gun.charging - dt);
@@ -413,29 +563,10 @@ export function createHoth(scene, tuningRate = 1) {
         gun.muzzle.visible = gun.charging > 0;
       }
     }
-    const active = walkers.filter((walker) => walker.fall < 0);
-    if (active.length && clock >= nextVolley) {
-      const index = volley++ % tracers.length, tracer = tracers[index];
-      const walker = active[volley % active.length], battery = batteries[volley % batteries.length];
-      tracer.from.copy(index % 4 === 3 ? walker.port.position : battery);
-      tracer.to.copy(index % 4 === 3 ? battery : walker.port.position);
-      tracer.to.x += 13 * Math.sin(volley * 6);
-      tracer.to.y = Math.max(11, tracer.to.y + 14 * Math.cos(volley));
-      tracer.age = 0; nextVolley = clock + .32;
-      cue?.("artillery", tracer.from, index % 4 === 3 ? .83 : .73);
-    }
-    for (const tracer of tracers) {
-      const age = tracer.age;
-      tracer.age += dt;
-      tracer.mesh.visible = tracer.age < 1;
-      if (age < 1 && tracer.age >= 1) cue?.("artilleryImpact", tracer.to, .67);
-      if (!tracer.mesh.visible) continue;
-      tracer.mesh.position.lerpVectors(tracer.from, tracer.to, tracer.age);
-      delta.copy(tracer.to).sub(tracer.from).normalize();
-      tracer.mesh.quaternion.setFromUnitVectors(up, delta);
-      tracer.mesh.scale.set(2.3, 34, 2.3);
-    }
+    defense.update(dt,clock,ship,cue);
+    eruptions.draw(clock);
   }
+
 
   function distanceToHull(ray, limit = HOTH_REACH) {
     let closest = Infinity;
@@ -470,7 +601,7 @@ export function createHoth(scene, tuningRate = 1) {
   }
 
   reset();
-  return { name: "Hoth walkers", subject, guns, walkers, reset() { for (const walker of walkers) delete walker.impactAge; reset(); },
+  return { name: "Hoth walkers", subject, guns, walkers, batteries, reset() { for (const walker of walkers) delete walker.impactAge; reset(); },
     choosePort, canApproach, hitPort, hitGun, update, distanceToHull, separateShip,
     draw(camera) { sky.position.copy(camera.position); },
     get phase() { return phase; }, get remaining() { return remaining; }

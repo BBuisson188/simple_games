@@ -19,7 +19,13 @@ const HOSTILE_SPEED = 220;
 const TORPEDO_SPEED = 287;
 const damp = THREE.MathUtils.damp;
 
+export const FLIGHT_PROFILES = {
+  jedi: { cruise: 59, boost: 132, turn: 1, assist: 1.09, interval: .17 },
+  rebel: { cruise: 55, boost: 123, turn: 1.09, assist: 1, interval: .15 }
+};
+
 export async function startFlightTest(surface, isCurrent, immersive, difficulty, carrierVariant, fighterVariant, run, audio) {
+  const profile = FLIGHT_PROFILES[fighterVariant] ?? FLIGHT_PROFILES.jedi;
   const canvas = surface.querySelector("canvas");
   const tuning = getDifficulty(difficulty);
   const playerFighter = await loadPlayerFighter(fighterVariant);
@@ -41,9 +47,9 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
   const stageScore = createStageScore(run, level, hoth ? 0 : patrol.scoringQuota);
   const carrier = hoth ?? trench ?? createCarrier(carrierView, tuning, CENTER, rocks);
   const flyaway = createFlyaway(ship, camera);
-  const aimCone = Math.cos(THREE.MathUtils.degToRad(tuning.aim));
+  const aimCone = Math.cos(THREE.MathUtils.degToRad(tuning.aim * profile.assist));
   const lockCone = Math.cos(THREE.MathUtils.degToRad(tuning.lockAngle));
-  const gunCone = Math.cos(THREE.MathUtils.degToRad(7));
+  const gunCone = Math.cos(THREE.MathUtils.degToRad(7 * profile.assist));
   const sockets = ["Pulse_L", "Pulse_R"].map((name) => playerFighter.getObjectByName(name));
   const find = (name) => surface.querySelector(`[data-sf3-${name}]`);
   const hud = Object.fromEntries(["shield", "stage", "kills", "contacts", "allies", "wingmen", "wing-skill", "range", "speed", "callout", "reticle", "target", "edge", "heading",
@@ -225,6 +231,7 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
     target = undefined;
     bursts = [];
     canonical.identity();
+    graphics.moveRocks?.(0);
     maneuver.reset();
     lastHeading.copy(FORWARD);
     lastTurnSide = 1;
@@ -320,7 +327,7 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
 
   function fire() {
     if (cooldown > 0 || bolts.length > 30) return;
-    cooldown = 0.17;
+    cooldown = profile.interval;
     stageScore.fire();
     playCue("laser");
     ship.updateMatrixWorld(true);
@@ -630,6 +637,7 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
   }
 
   function update(dt) {
+    graphics.moveRocks?.(time + dt);
     if (mode === "wreck") {
       time += dt;
       const finished = wreck.update(dt, aftermathBurst);
@@ -696,9 +704,9 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
       pitch = damp(pitch, y, 9, dt);
       roll = damp(roll, spin, 8, dt);
       autoBank = damp(autoBank, x * 0.54, 5.2, dt);
-      pitchAxis.setFromAxisAngle(UP, yaw * 1.35 * dt);
+      pitchAxis.setFromAxisAngle(UP, yaw * 1.35 * profile.turn * dt);
       canonical.multiply(pitchAxis);
-      pitchAxis.setFromAxisAngle(RIGHT, pitch * 1.24 * dt);
+      pitchAxis.setFromAxisAngle(RIGHT, pitch * 1.24 * profile.turn * dt);
       canonical.multiply(pitchAxis);
       pitchAxis.setFromAxisAngle(FORWARD, roll * 1.64 * dt);
       canonical.multiply(pitchAxis).normalize();
@@ -725,7 +733,7 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
       }
     }
     boosting = boost && !turning && !escapeWarning && !aboveDeck;
-    speed = damp(speed, turning ? maneuver.speed : boosting ? 123 : 55, boosting ? 2.7 : 3.2, dt);
+    speed = damp(speed, turning ? maneuver.speed : boosting ? profile.boost : profile.cruise, boosting ? 2.7 : 3.2, dt);
     playerVelocity.copy(FORWARD).applyQuaternion(canonical).multiplyScalar(speed);
     scratch.set(playerVelocity.x, 0, playerVelocity.z);
     if (scratch.lengthSq() > speed * speed * .025) lastHeading.copy(scratch).normalize();
@@ -797,7 +805,7 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
     const canAssist = mode === "flying" && !jumping && !maneuver.active && !leveling;
     hud.maneuver.disabled = !canAssist || maneuver.cooldown > 0 || Boolean(noClimbRoom);
     hud.level.disabled = !canAssist;
-    setText(hud.level, leveling ? "Leveling…" : "Level");
+    setText(hud.level, leveling ? "Leveling…" : "Self-Level");
     setText(hud["maneuver-status"], maneuver.active ? "In progress"
       : maneuver.cooldown > 0 ? `${Math.ceil(maneuver.cooldown)}s cooldown` : noClimbRoom ? "Need room above" : "");
     const incoming = patrol.enemies.some((enemy) => enemy.charging > 0)

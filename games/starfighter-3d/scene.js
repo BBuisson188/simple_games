@@ -179,7 +179,7 @@ export function createRocks(scene) {
     }
     geometry.computeVertexNormals();
     geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
-    const instances = new THREE.InstancedMesh(geometry, material, 27);
+    const instances = new THREE.InstancedMesh(geometry, material, 31);
     // Cull individual rocks below. The membership of each batch changes every frame.
     instances.frustumCulled = false;
     instances.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -199,6 +199,41 @@ export function createRocks(scene) {
     const rotation = new THREE.Euler(random() * Math.PI, random() * Math.PI, random() * Math.PI);
     rocks.push({ position: new THREE.Vector3(x, y, z), radius, rotation, turn: (random() - 0.5) * 0.24 });
   }
+  // Give the original belt bounded, independent motion. Advance the actual
+  // collision centers before simulation, never just the rendered transforms.
+  for (const rock of rocks) {
+    rock.home = rock.position.clone();
+    rock.phase = random()*Math.PI*2;
+    rock.rate = (.09 + random()*.14) / (1 + rock.radius*.022);
+    rock.drift = new THREE.Vector3(random()*34-17, random()*9-4.5, random()*32-16);
+  }
+  // Eight scripted encounters: small fragments meet and rebound along a
+  // shared axis. No all-pairs collision pass or runaway velocities.
+  const pairs = [[-23,-43,-64],[41,-68,-286],[-157,-74,-99],[141,-65,-330],
+    [-235,-68,-513],[173,-104,-705],[-51,-66,-737],[275,-91,50]];
+  for (const [i, center] of pairs.entries()) {
+    const axis = new THREE.Vector3(Math.cos(i*1.9), .23*Math.sin(i), Math.sin(i*1.9)).normalize();
+    for (const sign of [-1,1]) {
+      rocks.push({ position: new THREE.Vector3(), home: new THREE.Vector3(...center),
+        axis: axis.clone().multiplyScalar(sign), rate: .19+i*.013, phase: -1-i*.7,
+        radius: 7+sign, rotation: new THREE.Euler(i,sign,0), turn: sign*.19 });
+    }
+  }
+  function move(time) {
+    for (const rock of rocks) {
+      const t = time*rock.rate + rock.phase;
+      rock.position.copy(rock.home);
+      if (rock.axis) {
+        rock.position.addScaledVector(rock.axis, rock.radius+19*Math.abs(Math.sin(t)));
+        rock.position.z += Math.sin(t*.69)*10;
+      } else {
+        rock.position.x += rock.drift.x*(Math.sin(t)-Math.sin(rock.phase));
+        rock.position.y += rock.drift.y*Math.sin(time*rock.rate*.78);
+        rock.position.z += rock.drift.z*(Math.cos(t)-Math.cos(rock.phase));
+      }
+    }
+  }
+  move(0);
   const dummy = new THREE.Object3D();
   const frustum = new THREE.Frustum();
   const projection = new THREE.Matrix4();
@@ -211,7 +246,7 @@ export function createRocks(scene) {
       if (!frustum.intersectsSphere(bounds)) continue;
       // Hysteresis keeps a small distant rock from flickering between meshes.
       const cutoff = rock.radius * (rock.distant ? 40 : 46);
-      rock.distant = camera.position.distanceToSquared(rock.position) > cutoff * cutoff;
+      rock.distant = !!rock.axis || camera.position.distanceToSquared(rock.position) > cutoff * cutoff;
       const cluster = clusters[i % 4 + (rock.distant ? 4 : 0)];
       dummy.position.copy(rock.position);
       dummy.rotation.set(rock.rotation.x, rock.rotation.y + rock.turn * time, rock.rotation.z);
@@ -224,7 +259,7 @@ export function createRocks(scene) {
       if (cluster.visible) cluster.instanceMatrix.needsUpdate = true;
     }
   }
-  return { rocks, draw };
+  return { rocks, move, draw };
 }
 
 function glowTexture() {
@@ -326,7 +361,7 @@ export function createFlightScene(canvas, playerFighter, carrierVariant, tuningR
     surfaceRun ? TRENCH_FIGHTER_POOL : fleetBattle ? FLEET_FIGHTER_POOL : FIGHTER_POOL, surfaceRun || fleetBattle ? 0 : 1);
   const drawFighterJumps = createFighterJumps(scene, drones.length);
   const trench = surfaceRun ? createTrench(scene, texture, tuningRate, fire) : null;
-  const hoth = snowBattle ? createHoth(scene, tuningRate) : null;
+  const hoth = snowBattle ? createHoth(scene, tuningRate, fire) : null;
   const carrierView = trench || hoth ? null : createCarrierView(scene, texture, carrierVariant, false, fire);
   if (carrierView) carrierView.breakup = createShipBreakup(carrierView, fire, fleetBattle ? 2 : 3, 5.2);
   const rings = [];
@@ -431,5 +466,5 @@ export function createFlightScene(canvas, playerFighter, carrierVariant, tuningR
     }
   }
 
-  return { camera, drones, ship, carrierView, battle, trench, hoth, wreck, rocks: belt.rocks, paint, resize, dispose };
+  return { camera, drones, ship, carrierView, battle, trench, hoth, wreck, rocks: belt.rocks, moveRocks: belt.move, paint, resize, dispose };
 }
