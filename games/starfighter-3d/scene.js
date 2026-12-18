@@ -410,10 +410,9 @@ export function createFlightScene(canvas, playerFighter, carrierVariant, tuningR
     orbit?.draw(time, camera);
     trench?.draw(camera);
     hoth?.draw(camera);
-    battle?.hyperspace(introAge, camera);
     // Warm the battlefield shaders on the initial frame, then draw only the
     // opaque tunnel until the reveal. Simulation and audio still run normally.
-    if (battle && introAge > 0 && introAge < 1.86) {
+    if (battle?.hyperspace(introAge, camera)) {
       const mask = camera.layers.mask;
       camera.layers.set(1);
       try { renderer.render(scene, camera); }

@@ -8,6 +8,7 @@ import { createCarrier, LOCK_RANGE } from "./carrier.js";
 import { FIGHTER_NAMES } from "./fighter-view.js";
 import { createFlightScene, disposeFlightMaterials, loadPlayerFighter } from "./scene.js";
 import { createFlyaway } from "./aftermath.js";
+import { HYPER_EXIT } from "./level-view.js";
 import { EXHAUST_OPEN_DISTANCE, EXHAUST_RANGE, EXHAUST_Z, TRENCH_AXIAL_RADIUS, TRENCH_CENTER_Z, TRENCH_HEIGHT, TRENCH_START_Z, exhaustLockAngle } from "./trench.js";
 
 const FORWARD = new THREE.Vector3(0, 0, -1);
@@ -680,11 +681,12 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
       if (!introSound && introAge < .35) introSound = Boolean(playCue("hyper"));
       const before = introAge;
       introAge = Math.min(2, introAge + dt);
-      if (before < 1.86 && introAge >= 1.86) playCue("hyperExit");
-      const shock = THREE.MathUtils.smoothstep(introAge, 1.82, 1.86) * (1 - THREE.MathUtils.smoothstep(introAge, 1.86, 2));
-      camera.fov = 61 + 12 * shock;
+      if (before < HYPER_EXIT && introAge >= HYPER_EXIT) playCue("hyperExit");
+      const shock = THREE.MathUtils.smoothstep(introAge, 1.6, HYPER_EXIT-.055)
+        * (1 - THREE.MathUtils.smoothstep(introAge, HYPER_EXIT-.055, 2));
+      camera.fov = 61 + 20 * shock;
       camera.updateProjectionMatrix();
-      if (introAge >= 1.86) battle?.update(dt, patrol, carrier, ship.position, aftermathBurst, playCue);
+      if (introAge >= HYPER_EXIT) battle?.update(dt, patrol, carrier, ship.position, aftermathBurst, playCue);
       return;
     }
     time += dt;

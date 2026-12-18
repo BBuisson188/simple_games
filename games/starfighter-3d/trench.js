@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { armor, glow, makeCraftBatch, plateFinish } from "./craft-geometry.js";
+import { armor, glow, makeCraftBatch, paintedMetal } from "./craft-geometry.js";
 import { createEruptions } from "./aftermath.js";
 
 export const TRENCH_HALF = 43;
@@ -33,66 +33,172 @@ function boxMesh(parent, material, size, position) {
   return mesh;
 }
 
+const BAY = 80;
+const FIRST_BAY = BULKHEAD_FACE+43;
+const BAY_COUNT = 43;
+
+// Reuse the same bays in both directions. Only the nearby bays get pipes,
+// heat sinks and service hardware. No per-frame sorting or geometry creation.
+function lineBays(deck, build, count) {
+  const meshes = build.compile().children.map(({material,geometry})=>{
+    const mesh=new THREE.InstancedMesh(geometry,material,count);
+    mesh.frustumCulled=false;
+    deck.add(mesh);
+    return mesh;
+  });
+  const matrix=new THREE.Matrix4();
+  let last;
+  return cameraZ=>{
+    const first=THREE.MathUtils.clamp(Math.round((cameraZ-FIRST_BAY)/BAY)-Math.floor(count/2),0,BAY_COUNT-count);
+    if (last===first) return;
+    last=first;
+    for (let i=0;i<count;i++) {
+      matrix.makeTranslation(0,0,FIRST_BAY+(first+i)*BAY);
+      for (const mesh of meshes) mesh.setMatrixAt(i,matrix);
+    }
+    for (const mesh of meshes) mesh.instanceMatrix.needsUpdate=true;
+  };
+}
+
 function stationDeck(scene) {
   const deck = new THREE.Group();
   scene.add(deck);
-  const armorPlate = plateFinish(armor("#586777", .38, .67), 60, .8);
-  const shadow = armor("#272e3b");
-  const panels = armor("#5f6b77");
-  const steel = armor("#40505f");
-  const vents = armor("#242b36");
-  const stripe = armor("#9e453d", .22);
-  const lamps = glow("#ffd495");
-  const beacons = glow("#8ee7ff");
-  for (const side of [-1, 1]) {
-    boxMesh(deck, armorPlate, [4500, 48, 8700], [side * (2250 + TRENCH_HALF), -24, -700]);
-  }
-  // Continue the deck over the sealed section, leaving only the approach cut open.
-  boxMesh(deck, armorPlate, [TRENCH_HALF * 2 + .06, 48, BULKHEAD_FACE + 5050],
-    [0, -24, (BULKHEAD_FACE - 5050) / 2]);
-  boxMesh(deck, steel, [TRENCH_HALF * 2 + .25, 47, 2.6], [0, -23.5, BULKHEAD_FACE + 1.22]);
-  boxMesh(deck, steel, [32, 13, HOOD_FRONT - BULKHEAD_FACE], [0, -6.5, (HOOD_FRONT + BULKHEAD_FACE) / 2]);
-  for (const side of [-1, 1]) {
-    boxMesh(deck, panels, [4, 28, 22], [side * 16.8, -13.8, EXHAUST_Z + 2]);
-    boxMesh(deck, stripe, [9, .20, 8], [side * 34, .13, BULKHEAD_FACE - 9]);
-  }
-  boxMesh(deck, shadow, [TRENCH_HALF * 2, 8, 8700], [0, TRENCH_FLOOR - 4, -700]);
-  const build = makeCraftBatch();
-  for (let z = BULKHEAD_FACE + 40; z < 1660; z += 75) {
-    for (const s of [-1, 1]) {
-      build.box(steel, [3.3, 4.2, 72], [s * 44, 1.7, z]);
-      build.box(panels, [3, 24, 9], [s * 41.5, -19, z - 18]);
-      build.box(shadow, [2.7, 22, 43], [s * 42.3, -22, z + 13]);
-      for (let i = 0; i < 4; i++) {
-        build.box(steel, [2.5, 1.28, 45], [s * 40.6, -34 + i * 2.8, z + 9]);
-        build.box(lamps, [.25, 5, 1.75], [s * 39.8, -15.5, z + i * 4.5]);
-      }
-      build.box(beacons, [1.8, .46, 7], [s * 49.5, .42, z - 32]);
-      build.box(panels, [30, 4, 27], [s * 65, 1, z + 1]);
-      for (let i = 0; i < 5; i++) build.box(vents, [22, .31, 1.2], [s * 65, 3.14, z - 7 + i * 3.5]);
-      if (Math.floor(z / 75) % 3 === 0) build.box(stripe, [24, .26, 5.5], [s * 61, .25, z - 25]);
+  // One mipmapped panel sheet instead of evaluating three procedural finishes
+  // per fragment on every wall. Color variation is baked into the vertices.
+  const paint=paintedMetal();
+  paint.roughness=.79;
+  paint.metalness=.19;
+  const metal = new THREE.Color("#8e9cab"), steel = new THREE.Color("#596981");
+  const shade = new THREE.Color("#2b374b"), recess = new THREE.Color("#111b2c");
+  const stripe = new THREE.Color("#ad4637"), silver = new THREE.Color("#bfccdc");
+  const lamps=glow("#ffe1ae"), ice=glow("#86d9ff"), amber=glow("#ff883c");
+  // A soft chase towards the port, sampled once per vertex. Static arrows
+  // still give the direction while the chase is between markers.
+  const sweep={value:0};
+  ice.onBeforeCompile=shader=>{
+    shader.uniforms.runTime=sweep;
+    shader.vertexShader="uniform float runTime; varying float guide;\n"+shader.vertexShader.replace(
+      "#include <begin_vertex>", `#include <begin_vertex>
+      float phase=fract((position.z+instanceMatrix[3].z+runTime*182.)/320.);
+      guide=1.-smoothstep(.02,.25,abs(phase-.5));`
+    );
+    shader.fragmentShader="varying float guide;\n"+shader.fragmentShader.replace(
+      "#include <color_fragment>", `#include <color_fragment>
+      diffuseColor.rgb=mix(diffuseColor.rgb*.65,vec3(.82,.97,1.),guide);`
+    );
+  };
+  const base=makeCraftBatch(paint,1/108);
+  const bay=makeCraftBatch(paint,1/43), close=makeCraftBatch(paint,1/27);
+  const depth=BULKHEAD_FACE+5050;
+  base.box(metal,[TRENCH_HALF*2+.06,48,depth],[0,-24,(BULKHEAD_FACE-5050)/2]);
+  base.box(shade,[TRENCH_HALF*2,8,8700],[0,TRENCH_FLOOR-4,-700]);
+  base.box(shade,[TRENCH_HALF*2+.25,47,2.6],[0,-23.5,BULKHEAD_FACE+1.22]);
+  base.box(steel,[32,13,HOOD_FRONT-BULKHEAD_FACE],[0,-6.5,(HOOD_FRONT+BULKHEAD_FACE)/2]);
+  // The two long runs frame the safe lane even before the port opens.
+  for (const s of [-1,1]) {
+    base.box(metal,[4500,48,8700],[s*(2250+TRENCH_HALF),-24,-700]);
+    base.box(recess,[12,.4,3440],[s*30,-46.7,FIRST_BAY+1680]);
+    base.box(steel,[5,1.3,3440],[s*29,-46.15,FIRST_BAY+1680]);
+    base.box(recess,[.45,39,3440],[s*42.86,-23,FIRST_BAY+1680]);
+    // Paired edge markers, inset service bays and a dark sill at deck level.
+    bay.box(shade,[7,3,79],[s*45.7,1,0]);
+    bay.box(silver,[7.5,1,66],[s*45.7,2.9,2]);
+    bay.box(ice,[1,.65,12],[s*42.45,3.5,23]);
+    bay.box(steel,[2,31,14],[s*41.8,-17,31]);
+    bay.box(steel,[2,8,64],[s*41.8,-6,-9]);
+    bay.box(metal,[2.5,9,47],[s*41.7,-18,-9]);
+    bay.box(ice,[.65,1.25,11],[s*40.55,-7,7]);
+    bay.box(lamps,[.7,1.4,6],[s*40.46,-15.5,31]);
+    bay.box(ice,[1.25,.28,14],[s*22,-46.72,-21]);
+    // Dark recesses behind the light strips make them legible
+    // without extra bloom, shadow or reflection passes.
+    close.box(shade,[2.8,10,8],[s*41.5,-22,31]);
+    close.box(recess,[1,6,17],[s*40.5,-18,-13]);
+    for (let k=0;k<4;k++) close.box(lamps,[.42,3.15,.93],[s*39.9,-18,-18+k*3.4]);
+    for (let k=0;k<2;k++) {
+      close.put(k ? metal : steel,new THREE.CylinderGeometry(1.07,1.07,BAY,7,1,true),
+        [s*41.25,-29-k*4,0],[Math.PI/2,0,0]);
+      close.box(silver,[3.2,10,1.8],[s*41.5,-31,-24+k*35]);
+      close.box(steel,[13,1,3],[s*31,-45.7,-9+k*34]);
     }
-    build.box(steel, [80, 3, 6], [0, -43, z + 13]);
-    build.box(shadow, [19, 2, 50], [0, -46, z - 4]);
+    close.box(steel,[2.9,6,78],[s*41.5,-41,0]);
+    for (let k=0;k<4;k++) {
+      close.box(ice,[.45,.67,3.9],[s*39.98,-40,-33+k*20]);
+      close.box(steel,[3.7,1.35,2.4],[s*44.5,3.49,-29+k*20]);
+    }
+    close.box(shade,[25,2.7,48],[s*63,1,-2]);
+    close.box(metal,[23,1.7,46],[s*63,2.7,-2]);
+    close.box(recess,[15,.5,25],[s*63,3.58,-6]);
+    for (let k=0;k<5;k++) close.box(steel,[14,.85,1.8],[s*63,4,-15+k*4.4]);
+    close.box(stripe,[19,.13,5],[s*61,.12,31]);
+    close.box(stripe,[19,.13,1.35],[s*61,.12,26]);
+    // Angled arrows always point toward decreasing Z, even on a return pass.
+    for (const sign of [-1,1]) {
+      close.box(ice,[.48,.86,6.2],[s*40.12,-18+sign*1.75,6],[-sign*.62,0,0]);
+    }
   }
-  deck.add(build.compile());
-  const features = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), panels, 640);
-  const color = new THREE.Color();
-  const marker = new THREE.Object3D();
-  for (let i = 0; i < features.count; i++) {
-    const lane = i % 16;
-    const z = -3450 + Math.floor(i / 16) * 127 + (Math.sin(i * 1.92) * 38);
-    const x = (lane < 8 ? 1 : -1) * (129 + (lane % 8) * 101 + Math.sin(i * .71) * 29);
-    const height = i % 21 === 0 ? 29 + i % 30 : 1.5 + i % 7;
-    marker.position.set(x, height * .5 - .15, z);
-    marker.scale.set(24 + i % 47, height, 31 + (i * 11) % 52);
+  const farBays=lineBays(deck,bay,BAY_COUNT), nearBays=lineBays(deck,close,13);
+  farBays(0);
+  nearBays(0);
+  // Amber marks the solid hood and end wall. Leave the original firing lane open.
+  for (const s of [-1,1]) {
+    base.box(steel,[4,28,22],[s*16.8,-13.8,EXHAUST_Z+2]);
+    base.box(metal,[10,43,3.8],[s*34,-21,BULKHEAD_FACE+2]);
+    base.box(shade,[7,36,1],[s*34,-21,BULKHEAD_FACE+4]);
+    base.box(stripe,[9,.20,8],[s*34,.13,BULKHEAD_FACE-9]);
+    base.box(recess,[30,.34,5.5],[s*16,.13,BULKHEAD_FACE-3]);
+    for (let k=0;k<6;k++) {
+      base.box(amber,[2,.24,5],[s*(3+k*5),.4,BULKHEAD_FACE-3],[0,s*.45,0]);
+    }
+    for (let k=0;k<6;k++) {
+      base.box(amber,[6.5,1.75,.55],[s*34,-7-5.4*k,BULKHEAD_FACE+4.6],[0,0,s*.43]);
+    }
+    base.box(amber,[.9,21,.45],[s*16.8,-15,EXHAUST_Z+13.22]);
+    for (let k=0;k<6;k++) {
+      base.box(shade,[2.8,4,.58],[s*(1.6+k*2.53),-9,HOOD_FRONT+.17]);
+      base.box(amber,[1.33,3.2,.38],[s*(1.6+k*2.53),-9,HOOD_FRONT+.54],[0,0,s*.33]);
+    }
+    for (const z of [305,490,875,1325,1705,2070]) {
+      base.box(steel,[5,9,7.7],[s*48,4.1,EXHAUST_Z+z]);
+      base.box(lamps,[2.9,.46,1.83],[s*47.2,8.65,EXHAUST_Z+z]);
+    }
+  }
+  // Raised machinery, communications towers and red identification bands
+  // break up the skyline outside the flyable channel.
+  const features = new THREE.InstancedMesh(new THREE.BoxGeometry(),new THREE.MeshStandardMaterial({
+    roughness:.84,metalness:.18
+  }),640);
+  const marker=new THREE.Object3D();
+  let count=0;
+  function block(x,y,z,w,h,d,tint) {
+    marker.position.set(x,y,z);
+    marker.scale.set(w,h,d);
     marker.updateMatrix();
-    features.setMatrixAt(i, marker.matrix);
-    features.setColorAt(i, color.setRGB(.65 + (i % 7) * .056, .70 + (i % 5) * .05, .73 + (i % 3) * .075));
+    features.setMatrixAt(count,marker.matrix);
+    features.setColorAt(count++,tint);
   }
-  deck.add(features);
-  return { deck, panels, shadow, lamps };
+  for (let i=0;i<420;i++) {
+    const lane=i%12;
+    const z=-3260+Math.floor(i/12)*142+Math.sin(i*1.92)*38;
+    const x=(lane<6?1:-1)*(142+(lane%6)*127+Math.sin(i*.71)*26);
+    const h=2+i%7, w=42+i%39, d=48+(i*11)%58;
+    block(x,h*.5-.15,z,w,h,d,i%4 ? steel : metal);
+    if (i%3===0) block(x,h+1.9,z,w*.75,4,d*.7,metal);
+    if (i%19===0) {
+      const height=21+i%31;
+      block(x,h+height*.5,z,20,height,23,steel);
+      block(x,h+height,z,26,5,29,metal);
+      block(x,h+height+11,z,1.9,20,1.9,steel);
+      base.box(lamps,[15,1.5,24],[x,h+height-4,z]);
+      base.box(amber,[2.25,2.25,2.25],[x,h+height+21,z]);
+    }
+  }
+  features.count=count;
+  deck.add(features,base.compile());
+  return { deck, nearBays, sweep, paint, lamps, panels:armor("#748598"), shadow:armor("#222e40") };
 }
+
+
 
 function wideStation(scene, fire) {
   const root = new THREE.Group();
@@ -224,13 +330,14 @@ function wideStation(scene, fire) {
 
 
 export function createTrench(scene, texture, tuningRate = 1, fire = texture) {
-  const { deck, panels, shadow, lamps } = stationDeck(scene);
+  const { deck, nearBays, sweep, paint, lamps, panels, shadow } = stationDeck(scene);
   const fireworks = createEruptions(scene, fire);
   const wide = wideStation(scene, fire);
   const velocity = new THREE.Vector3();
   const aim = new THREE.Vector3();
   const subject = new THREE.Vector3();
   const bank = new THREE.Quaternion();
+  const gunAim = new THREE.Matrix4();
   const shield = new THREE.Group();
   deck.add(shield);
   const port = { kind: "port", position: shield.position, velocity, radius: 7.4, model: shield };
@@ -238,37 +345,51 @@ export function createTrench(scene, texture, tuningRate = 1, fire = texture) {
   approach.position.set(0, 13, EXHAUST_Z + 490);
   deck.add(approach);
   const guide = { kind: "guide", position: approach.position, model: approach };
-  const aperture = new THREE.Mesh(new THREE.TorusGeometry(7.45, 1.22, 9, 32), glow("#7fffe2"));
+  const aperture = new THREE.Mesh(new THREE.TorusGeometry(7.45, .88, 7, 32), glow("#74ffca"));
   const trap = new THREE.Group();
   shield.add(trap, aperture);
   boxMesh(trap, shadow, [22, 6.7, 7], [0, -10.5, -4]);
   boxMesh(trap, panels, [16, 4.2, 6], [0, 10.3, -4]);
-  boxMesh(trap, glow("#141e2b"), [12.8, 12.8, .2], [0, 0, -.8]);
+  boxMesh(trap, glow("#020815"), [15, 15, .2], [0, 0, -.8]);
   boxMesh(trap, lamps, [12, .44, .3], [0, 9.6, .04]);
-  const guidance = glow("#5ee4df");
+  const guidance = glow("#74ffca");
   const lights = makeCraftBatch();
+  lights.put(shadow,new THREE.TorusGeometry(9,1.6,6,24),[0,-28,EXHAUST_Z-1]);
+  lights.put(guidance,new THREE.TorusGeometry(4.6,.24,5,24),[0,-28,EXHAUST_Z-.5]);
+  for (let i=0;i<12;i++) {
+    const a=i*Math.PI/6;
+    lights.box(panels,[1.85,2.35,2.1],[Math.sin(a)*9.5,-28+Math.cos(a)*9.5,EXHAUST_Z],[0,0,-a]);
+  }
   const hatch = boxMesh(shield, panels, [18, 19, 2.2], [0, 0, 1.2]);
   boxMesh(hatch, lamps, [12, .9, .31], [0, 1.4, 1.24]);
   for (const side of [-1, 1]) {
-    for (const z of [25, 46, 68, 93, 128, 171, 228, 295, 355, 444, 520, 625, 745, 875, 1015, 1165, 1325, 1505, 1705, 1915, 2070]) {
-      lights.box(z < 355 ? guidance : lamps, [2.3, .16, 12], [side * 19, TRENCH_FLOOR + .14, EXHAUST_Z + z]);
+    for (const z of [25,46,68,93,128,171,228,295,355,444,520,625,745,875,1015,1165,1325,1505,1705,1915,2070]) {
+      lights.box(guidance,[2,.25,11],[side*16,TRENCH_FLOOR+.24,EXHAUST_Z+z],[0,side*.53,0]);
+      lights.box(guidance,[.55,1.2,10],[side*39.7,-24.7,EXHAUST_Z+z]);
     }
     for (const z of [305, 490, 875, 1325, 1705, 2070]) {
-      boxMesh(deck, panels, [5, 9, 7.7], [side * 48, 4.1, EXHAUST_Z + z]);
-      boxMesh(deck, lamps, [2.9, .36, 1.83], [side * 47.2, 8.65, EXHAUST_Z + z]);
       lights.box(guidance, [2.65, .85, 1.6], [side * 47.2, 9, EXHAUST_Z + z]);
     }
   }
   const runway = lights.compile();
   deck.add(runway);
+  const turret = makeCraftBatch(paint,1/14);
+  const gunMetal = new THREE.Color("#7d90a7"), bore = new THREE.Color("#202636");
+  turret.box(gunMetal,[10,5.7,8.3],[0,-.8,1]);
+  turret.box(bore,[8,1.5,6],[0,2,1]);
+  for (const s of [-1,1]) {
+    turret.box(new THREE.Color("#b53f2b"),[1.3,4.9,7.6],[s*4.9,-.6,1]);
+    turret.put(bore,new THREE.CylinderGeometry(.94,1.25,10,7),[s*2,.9,-4],[Math.PI/2,0,0]);
+    turret.box(gunMetal,[2.3,2.35,2],[s*2,.9,-8]);
+  }
+  const turretHead = turret.compile();
   const guns = [[-61, 7, 65], [61, 7, -350], [-61, 7, -779]].map((position, i) => {
     const mount = new THREE.Vector3(...position);
     const body = new THREE.Group();
     body.position.copy(mount);
     deck.add(body);
     boxMesh(deck, shadow, [12, 6, 14], [mount.x, 2.5, mount.z]);
-    boxMesh(body, panels, [9.7, 5.7, 8.3], [0, -.8, 1]);
-    boxMesh(body, shadow, [2.7, 2.8, 9.7], [0, .9, -4]);
+    body.add(turretHead.clone());
     const muzzle = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, color: "#ffd290", blending: THREE.AdditiveBlending,
       transparent: true, depthWrite: false, toneMapped: false }));
     muzzle.position.set(0, .9, -8.6);
@@ -373,7 +494,7 @@ export function createTrench(scene, texture, tuningRate = 1, fire = texture) {
       if (!gun.model.visible) continue;
       aim.copy(ship.position).sub(gun.position);
       const distance = aim.length();
-      gun.model.quaternion.setFromUnitVectors(FORWARD, aim.normalize());
+      gun.model.quaternion.setFromRotationMatrix(gunAim.lookAt(gun.position,ship.position,UP));
       if (gun.charging > 0) {
         gun.charging = Math.max(0, gun.charging - dt);
         if (!gun.charging) {
@@ -403,6 +524,8 @@ export function createTrench(scene, texture, tuningRate = 1, fire = texture) {
     for (const gun of guns) { gun.charging = 0; gun.muzzle.visible = false; }
   }
   function draw(camera) {
+    sweep.value=clock+crashAge;
+    if (deck.visible) nearBays(camera.position.z);
     if ((phase === "crashing" && crashAge >= 4.35) || phase === "defeated") {
       deck.visible = false;
       wide.draw(camera, crashAge - 4.35);

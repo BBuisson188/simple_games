@@ -25,7 +25,7 @@ const STREAK = `
     // A ship-sized mouth grows close to the exit while the long centerline stays straight.
     float mouth = exitBloom * (1.0 - smoothstep(0.02, 0.24, t));
     float width = mix(0.033, 0.009, t) + mouth * 0.096;
-    float core = (1.0 - smoothstep(width * 0.28, width, abs(x))) * taper * reveal;
+    float core = (1.0 - smoothstep(width * 0.28, max(width, fwidth(x)), abs(x))) * taper * reveal;
     float halo = exp(-abs(x) * mix(mix(12.0, 51.0, t), 5.0, mouth)) * taper * reveal;
 
     // Linear taper keeps each lane straight while bringing them together at the ship.
@@ -51,14 +51,18 @@ const STREAK = `
 
 const FLARE = `
   uniform float opacity;
+  uniform float afterglow;
   varying vec2 uvJump;
   void main() {
     vec2 p = uvJump * 2.0 - 1.0;
     float r = length(p);
     float haze = exp(-r * 4.1) * 0.79;
     float hot = 1.0 - smoothstep(0.0, 0.35, r);
-    gl_FragColor = vec4(mix(vec3(0.21, 0.48, 1.0), vec3(0.91, 0.98, 1.0), hot),
-      opacity * (haze + hot * 0.46) * (1.0 - smoothstep(0.60, 1.0, r)));
+    float glint = (1.0-smoothstep(.0,.065,abs(p.y))) * (1.0-abs(p.x));
+    float edge = 1.0-smoothstep(.0,.073,abs(r-.24-afterglow*.67));
+    float energy = haze + hot*.46 + glint*.66 + edge*afterglow*.65;
+    gl_FragColor = vec4(mix(vec3(.13,.39,1.),vec3(.91,.98,1.),max(hot,glint)),
+      opacity * energy * (1.0 - smoothstep(.60,1.0,r)));
   }
 `;
 
@@ -73,7 +77,7 @@ export function createFighterJumps(scene, count) {
     const trail = new THREE.Mesh(trailPlane, makeMaterial(STREAK, {
       opacity: { value: 0 }, progress: { value: 0 }, exitBloom: { value: 0 }, seed: { value: i + 0.4 }
     }));
-    const flare = new THREE.Mesh(flarePlane, makeMaterial(FLARE, { opacity: { value: 0 } }));
+    const flare = new THREE.Mesh(flarePlane, makeMaterial(FLARE, { opacity: { value: 0 }, afterglow: { value: 0 } }));
     trail.visible = flare.visible = false;
     scene.add(trail, flare);
     return { trail, flare };
@@ -115,6 +119,7 @@ export function createFighterJumps(scene, count) {
       flare.quaternion.copy(camera.quaternion);
       flare.scale.setScalar(10 + 15 * mouth + 7 * after);
       flare.material.uniforms.opacity.value = mouth;
+      flare.material.uniforms.afterglow.value = after;
     });
   };
 }

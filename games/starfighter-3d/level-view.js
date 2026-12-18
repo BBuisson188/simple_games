@@ -207,44 +207,93 @@ export function createVerdantPlanet(scene, renderer) {
   };
 }
 
-function createHyperspace(scene) {
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
-    transparent: true, depthTest: false, depthWrite: false, toneMapped: false,
-    uniforms: { time: { value: 0 }, aspect: { value: 1 } },
-    vertexShader: SCREEN,
-    fragmentShader: `
-      varying vec2 pixel; uniform float time; uniform float aspect;
-      float hash(float n){return fract(sin(n*17.731)*19452.17);}
-      void main(){
-        vec2 p=pixel*vec2(aspect,1.0); float r=length(p);
-        float bearing=(atan(p.y,p.x)+3.141593)*21.0;
-        float lane=floor(bearing); float seed=hash(lane+3.0);
-        float speed=1.0+seed*1.5; float drop=smoothstep(1.72,1.91,time);
-        float streak=fract(r*(.68+drop*1.15)-time*speed+seed);
-        float line=1.0-smoothstep(.016,.10,abs(fract(bearing)-(.24+seed*.52)));
-        float spark=line*smoothstep(.02,.12,streak)*(1.0-smoothstep(.18,.60,streak))*smoothstep(.07,.56,r);
-        float flash=exp(-pow((time-1.86)*29.0,2.0))*exp(-r*1.7);
-        if(time<1.86){
-          vec3 tunnel=vec3(.017,.035,.095)+vec3(.13,.36,.68)*exp(-r*2.3);
-          gl_FragColor=vec4(tunnel+vec3(.55,.84,1.0)*spark+vec3(.13,.30,.55)*flash,1.0);
-        }else{
-          // Hard reveal, with a few short-lived star trails over the live scene.
-          float trail=(1.0-smoothstep(1.86,2.0,time))*spark;
-          gl_FragColor=vec4(vec3(.52,.83,1.0),clamp(trail*.72+flash*.14,0.0,1.0));
-        }
-      }
-    `
+export const HYPER_EXIT = 1.86;
+const REVEAL = HYPER_EXIT - .09;
+
+// Only the tunnel wash covers the screen. Each star is a thin ribbon with a
+// fixed direction and depth seed; all animation happens in the vertex shader.
+export function createHyperspace(scene) {
+  const uniforms = { time:{value:0}, aspect:{value:1}, reveal:{value:0}, pulse:{value:0} };
+  const overlay = { transparent:true, depthTest:false, depthWrite:false, toneMapped:false, uniforms };
+  const tunnel = new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.ShaderMaterial({
+    ...overlay, vertexShader:SCREEN,
+    fragmentShader:`
+      varying vec2 pixel;
+      uniform float aspect, reveal, pulse;
+      void main() {
+        vec2 p=pixel*vec2(aspect,1.);
+        float r=length(p);
+        float throat=1./(1.+r*r*19.);
+        float lens=1./(1.+p.y*p.y*5600.+p.x*p.x*4.);
+        float center=1./(1.+r*r*370.);
+        vec3 blue=vec3(.005,.014,.052)+vec3(.055,.24,.67)*throat;
+        blue+=vec3(.56,.84,1.)*(center+.21*lens+throat*throat*.24);
+        vec3 flash=vec3(.45,.82,1.)*pulse*(throat+lens);
+        // Open from the vanishing point. The fleet is already rendering behind it.
+        float iris=smoothstep(0.,1.,1.+r*.29-reveal*1.98);
+        gl_FragColor=vec4(blue+flash,max(iris,pulse*(throat*.27+lens*.46)));
+      }`
   }));
-  mesh.renderOrder = 100;
-  mesh.layers.enable(1);
-  mesh.frustumCulled = false;
-  scene.add(mesh);
-  return (time, camera) => {
-    mesh.visible = time < 2;
-    mesh.material.uniforms.time.value = time;
-    mesh.material.uniforms.aspect.value = camera.aspect;
+  const lanes = new THREE.InstancedBufferGeometry().copy(new THREE.PlaneGeometry(2,1));
+  const data = new Float32Array(560*4);
+  let seed=127;
+  const random=()=>(seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296;
+  for (let i=0;i<data.length;i+=4) {
+    const a=i*2.39996323;
+    data[i]=Math.cos(a);
+    data[i+1]=Math.sin(a);
+    data[i+2]=random();
+    data[i+3]=random();
+  }
+  lanes.setAttribute("lane",new THREE.InstancedBufferAttribute(data,4));
+  lanes.instanceCount=data.length/4;
+  const stars = new THREE.Mesh(lanes,new THREE.ShaderMaterial({
+    ...overlay, blending:THREE.AdditiveBlending,
+    vertexShader:`
+      attribute vec4 lane;
+      uniform float time,aspect,reveal,pulse;
+      varying vec2 star;
+      varying float intensity;
+      void main() {
+        float depth=fract(lane.z+time*(.66+lane.w*.56));
+        float r=.048+depth*depth*2.85;
+        float bright=lane.w*lane.w;
+        float stretch=(.035+r*(.12+.52*bright))*(1.-.84*reveal);
+        float width=(.0016+.008*bright*bright)*(.51+r*.92);
+        vec2 p=lane.xy*(r-stretch*(1.-uv.y));
+        p+=vec2(lane.y,-lane.x)*width*position.x;
+        gl_Position=vec4(p.x/aspect,p.y,0.,1.);
+        star=vec2(position.x,uv.y);
+        intensity=smoothstep(.02,.21,depth)*(1.-smoothstep(.83,1.,depth))*(.35+bright+.58*pulse);
+      }`,
+    fragmentShader:`
+      uniform float time;
+      varying vec2 star;
+      varying float intensity;
+      void main(){
+        float across=1.-abs(star.x);
+        float fade=star.y*(1.-smoothstep(.83,1.,star.y));
+        vec3 tint=mix(vec3(.08,.29,1.),vec3(.87,1.,1.),across*across*star.y);
+        gl_FragColor=vec4(tint,across*intensity*fade*(1.-smoothstep(1.85,2.,time)));
+      }`
+  }));
+  for (const [i,mesh] of [tunnel,stars].entries()) {
+    mesh.renderOrder=100+i;
+    mesh.layers.enable(1);
+    mesh.frustumCulled=false;
+    scene.add(mesh);
+  }
+  return (time,camera)=>{
+    tunnel.visible=stars.visible=time<2;
+    if (time>=2) return false;
+    uniforms.time.value=time;
+    uniforms.aspect.value=camera.aspect;
+    uniforms.reveal.value=THREE.MathUtils.smoothstep(time,REVEAL,HYPER_EXIT+.035);
+    uniforms.pulse.value=1-THREE.MathUtils.smoothstep(Math.abs(time-HYPER_EXIT),0,.13);
+    return time>0 && time<REVEAL;
   };
 }
+
 
 // Each wreck has its own pose, fire locations, drift and breakup timing.
 export function createShipBreakup(view, texture, pattern = 0, duration = 5) {

@@ -19,7 +19,7 @@ const { createEruptions } = await import("../games/starfighter-3d/aftermath.js")
 const { createManeuver, levelAttitude } = await import("../games/starfighter-3d/maneuvers.js");
 const { createHoth, hothSnow } = await import("../games/starfighter-3d/hoth.js");
 const { Ray, Scene, Matrix4 } = await import(three);
-const { createFleetBattle, createShipBreakup, createVerdantPlanet, WINGMEN } = await import("../games/starfighter-3d/level-view.js");
+const { createFleetBattle, createHyperspace, createShipBreakup, createVerdantPlanet, HYPER_EXIT, WINGMEN } = await import("../games/starfighter-3d/level-view.js");
 const { createCarrierView } = await import("../games/starfighter-3d/carrier-view.js");
 const { createCarrier } = await import("../games/starfighter-3d/carrier.js");
 const { createCombatView, fireTexture } = await import("../games/starfighter-3d/combat-view.js");
@@ -534,6 +534,46 @@ test("surface bursts follow moving armor within two capped batches and expire", 
   disposeFlightMaterials(scene);
 });
 
+test("trench guidance keeps the forward torpedo lane clear and the back and overhead approaches sealed", () => {
+  const scene = new Scene(), trench = createTrench(scene,fireTexture()), ship = new Object3D();
+  const target = trench.port.position, camera = new PerspectiveCamera();
+  const distance = pos => trench.distanceToHull(new Ray(pos,target.clone().sub(pos).normalize()));
+  const rear = new Vector3(0,-28,EXHAUST_Z-50);
+  assert.equal(trench.frontFacing(rear),false);
+  assert.ok(distance(rear)<rear.distanceTo(target));
+  const top = new Vector3(0,40,EXHAUST_Z+11);
+  assert.ok(distance(top)<top.distanceTo(target));
+  trench.start();
+  ship.position.set(0,-28,EXHAUST_Z+700);
+  trench.update(.81,ship,new Vector3(),assert.fail,assert.fail);
+  assert.ok(trench.open);
+  for (const range of [700,450,250,100,30]) {
+    const pos = new Vector3(0,-28,EXHAUST_Z+range);
+    assert.ok(trench.frontFacing(pos));
+    assert.ok(distance(pos)>range);
+    assert.equal(trench.separateShip(pos),false);
+  }
+  // Near detail follows forward flight and backtracking with fixed capacity.
+  const meshes=scene.getObjectsByProperty("isInstancedMesh",true);
+  const local=meshes.filter(mesh=>mesh.count===13);
+  assert.ok(local.length>0);
+  const start=local[0].instanceMatrix.array[14];
+  for (const z of [EXHAUST_Z,EXHAUST_Z+800,0]) {
+    camera.position.z=z;
+    trench.draw(camera);
+    for (const mesh of local) {
+      assert.equal(mesh.count,13);
+      assert.ok(mesh.instanceMatrix.array.every(Number.isFinite));
+      assert.equal(mesh.instanceMatrix.array[14],local[0].instanceMatrix.array[14]);
+    }
+    if (z===EXHAUST_Z) assert.ok(local[0].instanceMatrix.array[14]<start-1000);
+  }
+  assert.equal(local[0].instanceMatrix.array[14],start);
+  trench.reset();
+  assert.equal(trench.open,false);
+  disposeFlightMaterials(scene);
+});
+
 test("station ruptures start at the port, switch to the wide shot and reset cleanly", () => {
   const scene = new Scene(), trench = createTrench(scene,fireTexture()), camera = new PerspectiveCamera();
   const bursts = [];
@@ -639,6 +679,32 @@ test("level assist preserves the horizontal heading while removing pitch and rol
   assert(new Vector3(0, 1, 0).applyQuaternion(attitude).y > .999);
 });
 
+test("fleet jump renders two tunnel layers, reveals before the exit cue and clears on time", () => {
+  const scene=new Scene(), camera=new PerspectiveCamera(61,4/3);
+  const draw=createHyperspace(scene);
+  assert.equal(scene.children.length,2);
+  const [wash,stars]=scene.children;
+  const lanes=stars.geometry.attributes.lane;
+  assert.equal(lanes.count,stars.geometry.instanceCount);
+  assert.ok(lanes.count<=600 && lanes.array.every(Number.isFinite));
+  const {reveal,pulse,aspect}=wash.material.uniforms;
+  assert.equal(draw(0,camera),false); // warm up the fleet on the first frame
+  assert.equal(draw(1.6,camera),true);
+  assert.equal(reveal.value,0);
+  assert.equal(draw(HYPER_EXIT-.04,camera),false);
+  assert.ok(reveal.value>0 && reveal.value<1);
+  draw(HYPER_EXIT,camera);
+  assert.equal(pulse.value,1);
+  assert.equal(draw(2,camera),false);
+  assert.ok(!wash.visible && !stars.visible);
+  camera.aspect=16/9;
+  draw(0,camera);
+  assert.equal(aspect.value,camera.aspect);
+  assert.ok(wash.visible && stars.visible && reveal.value===0);
+  assert.equal(stars.geometry.attributes.lane,lanes);
+  disposeFlightMaterials(scene);
+});
+
 test("hyperspace exit widens at arrival and stays at the reveal position", () => {
   const scene = new Scene(), camera = new PerspectiveCamera();
   const draw = createFighterJumps(scene, 1);
@@ -658,6 +724,7 @@ test("hyperspace exit widens at arrival and stays at the reveal position", () =>
   model.position.set(-40, 70, -275);
   jump.age += JUMP_AFTERGLOW * .5;
   draw(camera, enemies);
+  assert.ok(Math.abs(flare.material.uniforms.afterglow.value-.5)<1e-10);
   assert(trail.position.equals(trailAtExit));
   assert(flare.position.equals(origin));
   assert(Math.abs(trail.material.uniforms.exitBloom.value - .5) < 1e-10);
