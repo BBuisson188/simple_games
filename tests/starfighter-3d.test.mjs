@@ -22,7 +22,58 @@ const { createCarrierView } = await import("../games/starfighter-3d/carrier-view
 const { createCarrier } = await import("../games/starfighter-3d/carrier.js");
 const { createCombatView, fireTexture } = await import("../games/starfighter-3d/combat-view.js");
 const { createRebelFighter } = await import("../games/starfighter-3d/rebel-view.js");
-const { loadPlayerFighter, disposeFlightMaterials } = await import("../games/starfighter-3d/scene.js");
+const { loadPlayerFighter, disposeFlightMaterials, createRocks } = await import("../games/starfighter-3d/scene.js");
+const { createFighterFleet } = await import("../games/starfighter-3d/fighter-view.js");
+
+test("enemy variants share painted meshes and keep the mobile rendering budget", () => {
+  for (const variant of [0, 1]) {
+    const scene = new Scene();
+    const fleet = createFighterFleet(scene, fireTexture(), 10, variant);
+    const meshes = fleet[0].userData.fighter.children;
+    assert.equal(meshes.length, 3);
+    let triangles = 0;
+    for (const [i, { material, geometry }] of meshes.entries()) {
+      const { position, color, uv } = geometry.attributes;
+      triangles += position.count / 3;
+      assert.ok(position.array.every(Number.isFinite));
+      if (material.map) {
+        assert.equal(position.count, color.count);
+        assert.equal(position.count, uv.count);
+        assert.ok(uv.array.every(Number.isFinite));
+      }
+      for (const model of fleet) {
+        const part = model.userData.fighter.children[i];
+        assert.equal(part.geometry, geometry);
+        assert.equal(part.material, material);
+      }
+    }
+    assert.ok(triangles <= (variant ? 1100 : 900));
+    disposeFlightMaterials(scene);
+  }
+});
+
+test("all 108 asteroid colliders keep one shared mipmapped surface across distance changes", () => {
+  const scene = new Scene(), belt = createRocks(scene);
+  assert.equal(belt.rocks.length, 108);
+  const camera = new PerspectiveCamera(61, 1, .2, 3600);
+  const first = belt.rocks[0], start = first.position.clone();
+  const map = scene.children[0].material.map;
+  assert.ok(map.generateMipmaps && map.image.width <= 256);
+  assert.ok(scene.children.every(batch => batch.material.map === map));
+  for (const distance of [100, 2000, 100]) {
+    camera.position.copy(start);
+    camera.position.z += distance;
+    camera.updateMatrixWorld();
+    belt.draw(1, camera);
+    assert.equal(first.distant, distance === 2000);
+    assert.ok(first.position.equals(start));
+    assert.equal(first.radius, 37);
+  }
+  let disposed = 0;
+  map.addEventListener("dispose", () => disposed++);
+  disposeFlightMaterials(scene);
+  assert.equal(disposed, 1);
+});
 
 test("Jedi Fighter stays within the mobile budget and keeps the original weapon and boost positions", async () => {
   const ship = await loadPlayerFighter("jedi");

@@ -110,7 +110,7 @@ export function createFighterWreck(scene, ship, fighter, camera, texture) {
     drift.copy(FORWARD).applyQuaternion(initialRotation).multiplyScalar(16);
     if (deck) drift.y = Math.max(0, drift.y * .4);
     const enemy = hit?.enemy;
-    const hull = enemy?.model?.userData.silhouettes?.[enemy.silhouette];
+    const hull = enemy?.model?.userData.fighter;
     if (hull) {
       attacker = hull.clone();
       attacker.visible = true;

@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { mergeGeometries } from "./vendor/utils/BufferGeometryUtils.js";
+import { mapPanels, paintArmor } from "./fighter-finish.js";
 
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -38,7 +39,15 @@ export function loft(sections, sides = 12, corners = 0.85) {
 }
 
 // Merge the armor details by material instead of turning every seam into a draw call.
-export function makeCraftBatch() {
+// Store different paint colors on the vertices so a whole hull can use one
+// plate texture and one draw. Keep glass and self-lit parts separate.
+export function paintedMetal() {
+  return new THREE.MeshStandardMaterial({
+    vertexColors: true, map: paintArmor(), metalness: .31, roughness: .49
+  });
+}
+
+export function makeCraftBatch(paint = null, scale = .25) {
   const parts = new Map();
   function put(material, source, position = [0, 0, 0], rotation = [0, 0, 0]) {
     const geometry = source.index ? source.toNonIndexed() : source;
@@ -48,6 +57,14 @@ export function makeCraftBatch() {
     const orientation = new THREE.Quaternion().setFromEuler(new THREE.Euler(...rotation));
     geometry.applyQuaternion(orientation);
     geometry.translate(...position);
+    if (paint && material.isColor) {
+      if (!geometry.hasAttribute("color")) {
+        const colors = new Float32Array(geometry.attributes.position.count * 3);
+        for (let i = 0; i < colors.length; i += 3) material.toArray(colors, i);
+        geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+      }
+      material = paint;
+    }
     if (!parts.has(material)) parts.set(material, []);
     parts.get(material).push(geometry);
   }
@@ -64,6 +81,7 @@ export function makeCraftBatch() {
     const group = new THREE.Group();
     for (const [material, geometries] of parts) {
       const merged = mergeGeometries(geometries);
+      if (material === paint) mapPanels(merged, scale);
       for (const geometry of geometries) geometry.dispose();
       group.add(new THREE.Mesh(merged, material));
     }

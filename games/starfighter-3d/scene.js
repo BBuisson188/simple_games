@@ -75,38 +75,82 @@ function createSky(scene) {
   return group;
 }
 
-function createRocks(scene) {
+// Bake a seamless height field once. RG stores slopes for moving highlights,
+// B stores dusty cavities and exposed ridges. All eight rock batches share it.
+function regolith() {
+  const size = 256, random = seededRandom(4653);
+  const field = new Float32Array(size * size);
+  const index = (x, y) => (x & 255) + (y & 255) * size;
+  for (let step = 32; step >= 1; step /= 2) {
+    const width = size / step;
+    const grid = Float32Array.from({ length: width * width }, () => random() - .5);
+    const sample = (x, y) => grid[(x % width) + (y % width) * width];
+    const amplitude = step ** .62;
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+      const i = Math.floor(x / step), j = Math.floor(y / step);
+      const fx = x / step - i, fy = y / step - j;
+      const a = sample(i,j)*(1-fx) + sample(i+1,j)*fx;
+      const b = sample(i,j+1)*(1-fx) + sample(i+1,j+1)*fx;
+      field[index(x,y)] += (a*(1-fy) + b*fy) * amplitude;
+    }
+  }
+  for (let i = 0; i < 105; i++) {
+    const cx = Math.floor(random()*size), cy = Math.floor(random()*size);
+    const radius = 2 + Math.floor(23 * random() ** 4);
+    const edge = Math.ceil(radius*1.3);
+    for (let y = -edge; y <= edge; y++) for (let x = -edge; x <= edge; x++) {
+      const k = index(cx+x,cy+y);
+      const r = Math.sqrt(x*x + y*y) / radius + field[k] * .014;
+      const rim = Math.max(0, 1 - Math.abs(r - .93) * 4.2);
+      field[k] += radius * (.125 * rim - .32 * Math.max(0, .82 - r*r));
+    }
+  }
+  const data = new Uint8ClampedArray(field.length * 4);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const k = index(x,y);
+    const l = field[index(x-1,y)], r = field[index(x+1,y)];
+    const t = field[index(x,y-1)], b = field[index(x,y+1)];
+    data[k*4] = 128 + 46 * (l-r);
+    data[k*4+1] = 128 + 46 * (t-b);
+    data[k*4+2] = 127 + field[k]*12 + (4*field[k]-l-r-t-b)*18;
+    data[k*4+3] = 255;
+  }
+  const tile = new THREE.DataTexture(new Uint8Array(data.buffer), size, size);
+  tile.wrapS = tile.wrapT = THREE.RepeatWrapping;
+  tile.generateMipmaps = true;
+  tile.minFilter = THREE.LinearMipmapLinearFilter;
+  tile.magFilter = THREE.LinearFilter;
+  tile.needsUpdate = true;
+  return tile;
+}
+
+export function createRocks(scene) {
   const random = seededRandom(93087);
   const rocks = [];
   const clusters = [];
-  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.91, metalness: 0.12 });
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, map: regolith(), roughness: .88, metalness: .13 });
   material.onBeforeCompile = (shader) => {
-    shader.vertexShader = "varying vec3 rockPosition;\n" + shader.vertexShader
-      .replace("#include <begin_vertex>", "#include <begin_vertex>\nrockPosition = position;");
-    shader.fragmentShader = `
-      varying vec3 rockPosition;
-      float sfRockHash(vec3 p) {
-        p = fract(p * vec3(.1031, .11369, .13787));
-        p += dot(p, p.yzx + 19.19);
-        return fract((p.x + p.y) * p.z);
-      }
-      float sfRockNoise(vec3 p) {
-        vec3 i = floor(p);
-        vec3 f = fract(p);
-        f = f * f * (3.0 - 2.0 * f);
-        return mix(
-          mix(mix(sfRockHash(i), sfRockHash(i + vec3(1,0,0)), f.x),
-              mix(sfRockHash(i + vec3(0,1,0)), sfRockHash(i + vec3(1,1,0)), f.x), f.y),
-          mix(mix(sfRockHash(i + vec3(0,0,1)), sfRockHash(i + vec3(1,0,1)), f.x),
-              mix(sfRockHash(i + vec3(0,1,1)), sfRockHash(i + vec3(1,1,1)), f.x), f.y), f.z);
-      }
-    ` + shader.fragmentShader.replace(
-      "#include <color_fragment>", `#include <color_fragment>
-        float mottling = 2.0 * sfRockNoise(rockPosition * 17.0) - 1.0;
-        float mineral = 2.0 * sfRockNoise(rockPosition * 68.0) - 1.0;
-        float roughGrain = (1.0 - smoothstep(.035, .19, length(fwidth(rockPosition)))) * mineral;
-        diffuseColor.rgb *= 1.0 + .23 * mottling + .19 * roughGrain;`
-    );
+    const varyings = "varying vec3 rockUV, blend; varying mat3 axes;\n";
+    shader.vertexShader = varyings + shader.vertexShader.replace("#include <begin_vertex>", `#include <begin_vertex>
+      rockUV = position * .92;
+      blend = normal * normal;
+      // Uniform instance scale: keep the relief in object space as rocks spin.
+      axes = mat3(modelViewMatrix) * mat3(instanceMatrix) / length(instanceMatrix[0].xyz);`);
+    shader.fragmentShader = varyings + shader.fragmentShader
+      .replace("#include <map_fragment>", `
+        vec3 xRock = texture2D(map, rockUV.yz).rgb;
+        vec3 yRock = texture2D(map, rockUV.zx).rgb;
+        vec3 zRock = texture2D(map, rockUV.xy).rgb;
+        vec3 w = blend * blend;
+        w /= max(.001, w.x + w.y + w.z);
+        float relief = dot(w, vec3(xRock.b, yRock.b, zRock.b));
+        diffuseColor.rgb *= .32 + 1.37 * relief;
+      `)
+      .replace("#include <normal_fragment_maps>", `
+        vec3 slope = vec3(0.,xRock.rg-.502)*w.x + vec3(yRock.g-.502,0.,yRock.r-.502)*w.y
+          + vec3(zRock.rg-.502,0.)*w.z;
+        normal = normalize(normal + axes * slope * 1.7);
+      `);
   };
   for (let batch = 0; batch < 8; batch++) {
     const type = batch % 4;
@@ -123,8 +167,8 @@ function createRocks(scene) {
       const broken = Math.cos((x + z) * 19 - y * 7 + type) * 0.045;
       const dent = Math.sin(x * 5 - z * 6 + type * 2) * 0.17 + crest * 0.11 + broken;
       p.setXYZ(i, x * (1 + dent), y * (0.83 + dent), z * (0.95 + dent * 1.4));
-      const tint = 0.129 + 0.045 * crest + 0.020 * Math.sin(x * 25 + y * 17 - z * 20);
-      colors.push(tint * (1.01 + type * 0.028), tint * 0.96, tint * (1.08 - type * 0.035));
+      const tint = .148 + .047*crest + .037*Math.sin(x*25 + y*17 - z*20) + dent*.11;
+      colors.push(tint * (.88 + type*.13), tint * .96, tint * (1.16 - type*.13));
     }
     geometry.computeVertexNormals();
     geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
@@ -271,7 +315,8 @@ export function createFlightScene(canvas, playerFighter, carrierVariant, tuningR
   const fire = fireTexture();
   const wreck = createFighterWreck(scene, ship, playerFighter, camera, fire);
   const battle = fleetBattle ? createFleetBattle(scene, texture, playerFighter, fire) : null;
-  const drones = snowBattle ? [] : createFighterFleet(scene, texture, surfaceRun ? TRENCH_FIGHTER_POOL : fleetBattle ? FLEET_FIGHTER_POOL : FIGHTER_POOL);
+  const drones = snowBattle ? [] : createFighterFleet(scene, texture,
+    surfaceRun ? TRENCH_FIGHTER_POOL : fleetBattle ? FLEET_FIGHTER_POOL : FIGHTER_POOL, surfaceRun || fleetBattle ? 0 : 1);
   const drawFighterJumps = createFighterJumps(scene, drones.length);
   const trench = surfaceRun ? createTrench(scene, texture, tuningRate, fire) : null;
   const hoth = snowBattle ? createHoth(scene, tuningRate) : null;
@@ -342,8 +387,7 @@ export function createFlightScene(canvas, playerFighter, carrierVariant, tuningR
     drawCombat(time, bolts, hostileBolts, torpedo, bursts, shieldTime, exposed);
     drawFighterJumps(camera, enemies);
     for (const enemy of enemies) {
-      const { charge, silhouettes } = enemy.model.userData;
-      for (const [index, fighter] of silhouettes.entries()) fighter.visible = index === enemy.silhouette;
+      const { charge } = enemy.model.userData;
       charge.visible = enemy.charging > 0;
       if (charge.visible) charge.scale.setScalar(4 + 15 * (1 - enemy.charging / CHARGE_TIME));
     }

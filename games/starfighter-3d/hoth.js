@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { armor, glow, loft, makeCraftBatch, plateFinish } from "./craft-geometry.js";
+import { armor, glow, loft, makeCraftBatch, paintedMetal, plateFinish } from "./craft-geometry.js";
 
 export const HOTH_CENTER_Z = -330;
 export const HOTH_REACH = 540;
@@ -84,8 +84,8 @@ function buildLandscape(scene) {
   return sky;
 }
 
-function cylinder(batch, material, radius, length, position, rotation, top = radius) {
-  batch.put(material, new THREE.CylinderGeometry(top, radius, length, 10), position, rotation);
+function cylinder(batch, material, radius, length, position, rotation, open = false) {
+  batch.put(material, new THREE.CylinderGeometry(radius, radius, length, 8, 1, open), position, rotation);
 }
 
 export function createHoth(scene, tuningRate = 1) {
@@ -93,7 +93,6 @@ export function createHoth(scene, tuningRate = 1) {
   const armorSkin = plateFinish(armor("#a5b1bf", .35, .58, .04), 12, .65);
   const steel = armor("#586577", .37, .57, .04);
   const joints = armor("#273646", .48, .57, .03);
-  const red = armor("#943b36", .28, .64, .05);
   const bunkerSnow = armor("#c6d9ed", .02, .95, .04);
   const lamps = glow("#ffe3ae"), weakLight = glow("#89ffdb"), amber = glow("#ff8851");
   const battlefield = makeCraftBatch();
@@ -156,21 +155,70 @@ export function createHoth(scene, tuningRate = 1) {
     return { mesh, from: new THREE.Vector3(), to: new THREE.Vector3(), age: 2 };
   });
   let clock, volley, nextVolley, phase, remaining, finale;
+  const plates = paintedMetal();
+  const ivory = new THREE.Color("#dedbd4"), gray = new THREE.Color("#8491a0");
+  const graphite = new THREE.Color("#3c4757"), red = new THREE.Color("#c34332");
+  const axle = [0, 0, Math.PI / 2], barrel = [Math.PI / 2, 0, 0];
   // All sixteen legs use the same three rigid pieces. Keep the original
   // transform hierarchy for footstep audio, but draw four legs per walker at once.
   const legParts = ["hip", "knee", "ankle"].map((joint, index) => {
-    const batch = makeCraftBatch();
+    const batch = makeCraftBatch(plates, .042);
     if (index < 2) {
-      batch.box(armorSkin, [index ? 8.1 : 9.8, index ? 23 : 25, 7.2], [0, -11.2, 0]);
-      batch.box(steel, [4.2, 16, 1.5], [0, -11, 3.9]);
-      cylinder(batch, steel, index ? 5.1 : 6.4, 10.5, [0, -1.1, 0], [0, 0, Math.PI / 2]);
-      cylinder(batch, armorSkin, index ? 3.7 : 4.6, 11.4, [0, -1.1, 0], [0, 0, Math.PI / 2]);
+      batch.box(graphite, [6, 22, 5.8], [0, -11, 0]);
+      batch.put(ivory, new THREE.CylinderGeometry(index ? 4 : 5.8, index ? 6.2 : 4.1, 15, 6),
+        [0, index ? -11.8 : -8.4, 0]);
+      batch.box(gray, [3.8, 15, 1.7], [0, -11, 3.91]);
+      cylinder(batch, graphite, index ? 5.1 : 6.4, 10.5, [0, -1.1, 0], axle);
+      cylinder(batch, ivory, index ? 3.7 : 4.6, 11.4, [0, -1.1, 0], axle);
+      for (const side of [-1,1]) batch.put(gray, new THREE.CircleGeometry(2.6,8),
+        [side*5.73,-1.1,0], [0,side*Math.PI/2,0]);
     } else {
-      batch.put(steel, new THREE.CylinderGeometry(5, 8, 5, 8), [0, -2, 1.3]);
-      batch.box(armorSkin, [12, 2.2, 14], [0, -4, 2.5]);
+      batch.put(graphite, new THREE.CylinderGeometry(4,5,4,8), [0,0,0]);
+      batch.put(ivory, new THREE.CylinderGeometry(5.7,8,3.7,8), [0,-2.7,1.3]);
+      batch.box(gray, [10,1.25,13], [0,-4.4,3.1]);
     }
     return { joint, pieces: batch.compile().children };
   });
+  // Same armored cabin and cannon geometry on all four chassis. The moving
+  // joints, independent gun damage and port markers stay on each instance.
+  const hull = makeCraftBatch(plates, .038);
+  hull.put(graphite, loft([[-25,0,0,10,9],[-16,0,0,16,13],[18,0,0,16,13],[24,0,0,12,10]],8,.35), [0,64,0]);
+  hull.box(graphite,[28,6,42],[0,51,-1]);
+  for (const z of [-16,0,16]) {
+    const taper = z < 0 ? 10 : 16.9;
+    hull.put(ivory,loft([[z-7.55,0,0,taper,taper*.82],[z,0,0,17,14],
+      [z+7.55,0,0,z>0?13:16.9,z>0?11:14]],8,.33),[0,64,0]);
+  }
+  hull.box(gray,[13,1,26],[0,78,-1]);
+  hull.box(red,[3,.66,9],[0,78.61,6]);
+  cylinder(hull,graphite,6.3,11,[0,63,27],barrel,true);
+  cylinder(hull,gray,6.75,2,[0,63,26],barrel);
+  hull.put(ivory,loft([[29,0,0,7.3,5.6],[33,0,0,9,7],[42,0,-.6,8.3,5.7],
+    [48,0,-2,5.9,3.2]],8,.36),[0,62,0]);
+  hull.box(red,[3,1.1,7],[0,68.18,37],[.14,0,0]);
+  hull.box(graphite,[10.8,3.25,2.5],[0,61.4,47.35],[.22,0,0]);
+  hull.box(lamps,[8.4,1.07,.65],[0,61.64,48.79],[.22,0,0]);
+  hull.box(graphite,[10,3,8],[0,56,42]);
+  for (const s of [-1,1]) {
+    hull.box(gray,[2.3,6.6,9],[s*8,61.6,37],[.13,0,0]);
+    hull.box(lamps,[.5,1,3],[s*9.18,61.4,35]);
+    hull.box(red,[1.2,9,2.8],[s*16.69,65,12]);
+    hull.box(gray,[.86,9,5],[s*16.8,65,-11]);
+    hull.box(graphite,[1.1,6.7,12],[s*16.8,60.9,0]);
+    for (let k=0;k<3;k++) {
+      hull.box(gray,[.77,.62,11],[s*17.39,59+k*1.77,0]);
+      hull.box(lamps,[.94,1.2,3],[s*16.52,56,8+k*4]);
+    }
+  }
+  const shell = hull.compile();
+  const hardware = makeCraftBatch(plates, .053);
+  hardware.box(gray,[4,5,6],[0,0,-1.4]);
+  cylinder(hardware,graphite,1.47,10,[0,0,5],barrel,true);
+  cylinder(hardware,ivory,2,2.8,[0,0,10],barrel);
+  hardware.put(graphite,new THREE.CircleGeometry(1.34,8),[0,0,11.44]);
+  const cannon = hardware.compile();
+  const charge = new THREE.SphereGeometry(2.2,8,5);
+  const target = new THREE.TorusGeometry(4.1,.64,6,16);
   const walkers = placements.map(([x, z], i) => {
     const root = new THREE.Group();
     const chassis = new THREE.Group();
@@ -179,20 +227,7 @@ export function createHoth(scene, tuningRate = 1) {
     shadow.position.set(3, .18, 6);
     root.add(shadow);
     scene.add(root);
-    const hull = makeCraftBatch();
-    hull.put(armorSkin, loft([[-26,0,0,10,9],[-17,0,0,17,14],[18,0,0,17,14],[24,0,0,13,10]], 8, .42), [0, 64, 0]);
-    hull.box(joints, [29, 6, 40], [0, 51, -1]);
-    hull.box(steel, [22, 4, 35], [0, 76, -2]);
-    cylinder(hull, joints, 6.4, 15, [0, 63, 25], [Math.PI / 2, 0, 0]);
-    hull.put(armorSkin, loft([[25,0,0,7.5,5],[31,0,0,9,6.8],[44,0,-1,7.5,4.7],[48,0,-2,5.2,3.2]], 8, .5), [0, 62, 0]);
-    hull.box(joints, [10, 2.5, .6], [0, 62.8, 47.1]);
-    hull.box(lamps, [7, .75, .7], [0, 62.8, 47.5]);
-    for (const side of [-1, 1]) {
-      hull.box(red, [.8, 8, 2.4], [side * 16.8, 64, 9]);
-      for (let k = 0; k < 4; k++) hull.box(steel, [.9, 1.2, 12], [side * 16.4, 58.5 + k * 1.45, -9]);
-      for (let k = 0; k < 3; k++) hull.box(lamps, [.7, .85, 2.2], [side * 16.3, 56, 7 + k * 5]);
-    }
-    chassis.add(hull.compile());
+    chassis.add(shell.clone());
     const legs = [];
     for (const side of [-1, 1]) for (const end of [-1, 1]) {
       const hip = new THREE.Group(), knee = new THREE.Group(), ankle = new THREE.Group();
@@ -213,20 +248,15 @@ export function createHoth(scene, tuningRate = 1) {
       const model = new THREE.Group();
       model.position.set(side * 9.7, 59, 41);
       chassis.add(model);
-      const hardware = makeCraftBatch();
-      hardware.box(steel, [4, 5, 5], [0, 0, -1.4]);
-      cylinder(hardware, joints, 1.5, 10, [0, 0, 5], [Math.PI / 2, 0, 0]);
-      cylinder(hardware, armorSkin, 2, 2.8, [0, 0, 10], [Math.PI / 2, 0, 0]);
-      hardware.box(lamps, [2, .5, 1], [0, 1.8, .4]);
-      model.add(hardware.compile());
-      const muzzle = new THREE.Mesh(new THREE.SphereGeometry(2.2, 8, 5), amber);
+      model.add(cannon.clone());
+      const muzzle = new THREE.Mesh(charge, amber);
       muzzle.position.z = 12;
       model.add(muzzle);
       return { kind: "gun", model, muzzle, position: new THREE.Vector3(), barrel: new THREE.Vector3(), velocity: new THREE.Vector3(),
         radius: 5.8, j, heavy: true };
     });
     const weak = HOTH_TARGETS[i];
-    const marker = new THREE.Mesh(new THREE.TorusGeometry(4.1, .64, 6, 16), weakLight);
+    const marker = new THREE.Mesh(target, weakLight);
     marker.position.fromArray(weak.offset);
     const normal = new THREE.Vector3(...weak.normal).normalize();
     marker.quaternion.setFromUnitVectors(forward, normal);
