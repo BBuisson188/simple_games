@@ -1,4 +1,4 @@
-const VERSION = "v99";
+const VERSION = "v100";
 const scope = new URL(self.registration.scope);
 const packPrefix = `mini-games-offline:${scope.pathname}:`;
 const CACHE_NAME = packPrefix + VERSION;

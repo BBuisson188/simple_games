@@ -20,6 +20,35 @@ const { Ray, Scene, Matrix4 } = await import(three);
 const { createFleetBattle, WINGMEN } = await import("../games/starfighter-3d/level-view.js");
 const { createRebelFighter } = await import("../games/starfighter-3d/rebel-view.js");
 
+test("Rebel paint and engines fit the v99 mesh budget and preserve flight sockets", () => {
+  const ship = createRebelFighter();
+  const meshes = ship.children.filter(child => child.isMesh);
+  const maps = new Set();
+  let triangles = 0;
+  for (const { geometry, material } of meshes) {
+    const { position, uv } = geometry.attributes;
+    triangles += (geometry.index ?? position).count / 3;
+    if (!material.map) continue;
+    maps.add(material.map);
+    assert.equal(uv.count, position.count);
+    assert.ok(uv.array.every(Number.isFinite));
+  }
+  assert.ok(meshes.length <= 8 && triangles <= 2588);
+  assert.equal(maps.size, 2);
+  assert.ok([...maps].every(map => map.generateMipmaps && map.image.width <= 256));
+  for (const side of [-1, 1]) {
+    const suffix = side < 0 ? "L" : "R";
+    for (const [name, x, y, z] of [
+      ["Pulse", 5.25 * Math.cos(.255), .15 + 5.25 * Math.sin(.255), -2.74],
+      ["Thruster", 1.49, -.11, 4.13],
+      ["Thruster_Trim", 1.51, -1.03, 4.26]
+    ]) {
+      const socket = ship.getObjectByName(name + "_" + suffix);
+      assert.ok(socket.position.distanceTo(new Vector3(x * side, y, z)) < 1e-6);
+    }
+  }
+});
+
 test("wingman detail changes do not count as kills or duplicate ships", () => {
   const scene = new Scene(), camera = new PerspectiveCamera();
   const fleet = createFleetBattle(scene, null, createRebelFighter());
