@@ -7,7 +7,36 @@ const GUN_CHARGE = 0.94;
 
 export const LOCK_RANGE = 345;
 
-export function createCarrier(view, tuning, center) {
+// Once per encounter, prefer the original entrance. If the belt obscures it,
+// sample a few nearby bearings, leaving the rocks and their hitboxes alone.
+function clearApproach(anchor, pilot, center, rocks) {
+  const start = anchor.clone();
+  const candidate = new THREE.Vector3(), delta = new THREE.Vector3();
+  const route = new THREE.Line3(pilot, candidate);
+  const right = new THREE.Vector3().subVectors(start, pilot).cross(UP).normalize();
+  let best = Infinity;
+  for (const [across, rise] of [[0,0],[0,84],[-96,20],[96,20],[-130,108],[130,108],[0,162]]) {
+    candidate.copy(start).addScaledVector(right, across);
+    candidate.y += rise;
+    if (rise && (candidate.distanceTo(center) > 915 || candidate.distanceTo(pilot) < 265)) continue;
+    let score = Math.hypot(across, rise) * .04;
+    for (const rock of rocks) {
+      const t = route.closestPointToPointParameter(rock.position,true);
+      if (t <= 0) continue;
+      const distance = route.at(t,delta).distanceTo(rock.position);
+      // Leave extra space for the full span as the ray reaches the carrier.
+      const clearance = distance - rock.radius * 1.13;
+      score += Math.max(0, 64*t-clearance) + 5*Math.max(0, 10*t-clearance);
+    }
+    if (score < best) {
+      best = score;
+      anchor.copy(candidate);
+      if (score === 0) break;
+    }
+  }
+}
+
+export function createCarrier(view, tuning, center, rocks = []) {
   const { root, hull, portLight, warp, warpLight, rim } = view;
   const arrivalBank = new THREE.Quaternion().setFromEuler(new THREE.Euler(...view.tilt));
   const hullPieces = view.hullPieces.map(([center, dimensions, angle]) => {
@@ -25,6 +54,7 @@ export function createCarrier(view, tuning, center) {
   const displaced = new THREE.Vector3();
   const impact = new THREE.Vector3();
   const orientation = new THREE.Matrix4();
+  const orientationQuat = new THREE.Quaternion();
   const ray = new THREE.Ray();
   const localRay = new THREE.Ray();
   const localPoint = new THREE.Vector3();
@@ -46,6 +76,10 @@ export function createCarrier(view, tuning, center) {
     hull.position.set(0, 0, 0);
     hull.quaternion.identity();
     view.breakup?.reset();
+    if (view.arrival) {
+      view.arrival.value = 0;
+      portLight.material.uniforms.time.value = 0;
+    }
     portLight.visible = true;
     portLight.scale.setScalar(1);
     velocity.set(0, 0, 0);
@@ -53,6 +87,9 @@ export function createCarrier(view, tuning, center) {
       gun.timer = 1.75 + index * (guns.length === 4 ? .19 : 1.75);
       gun.hits = gun.charging = 0;
       gun.barrage = 0;
+      gun.flash = 0;
+      if (gun.damage) gun.damage.visible = false;
+      if (gun.warning) gun.warning.visible = false;
       gun.body.visible = true;
       gun.muzzle.visible = false;
       gun.body.quaternion.identity();
@@ -71,6 +108,7 @@ export function createCarrier(view, tuning, center) {
       anchor.copy(shipPosition).lerp(center, 0.48);
       anchor.y = Math.max(anchor.y, 63);
     }
+    if (view.arrival && rocks.length) clearApproach(anchor, shipPosition, center, rocks);
     root.position.copy(anchor);
     orientation.lookAt(anchor, shipPosition, UP);
     root.quaternion.setFromRotationMatrix(orientation).multiply(arrivalBank);
@@ -85,14 +123,25 @@ export function createCarrier(view, tuning, center) {
     return between.copy(point).sub(port.position).normalize().dot(normal) > 0.31;
   }
 
-  function update(dt, ship, playerVelocity, fire, burst) {
+  function update(dt, ship, playerVelocity, fire, burst, cue) {
     age += dt;
     if (phase === "arriving") {
       const t = Math.min(1, age / WARP_TIME);
-      warpLight.opacity = Math.sin(t * Math.PI) * 0.88;
-      rim.scale.setScalar(0.26 + t * 1.12);
-      hull.visible = t >= 0.33;
-      hull.position.z = 670 * Math.pow(1 - t, 4);
+      if (view.arrival) {
+        if (view.arrival.value < .73 && t >= .73) cue?.("bossWarp", root.position);
+        view.arrival.value = t;
+        hull.visible = t >= .61;
+        hull.position.z = 525 * (1 - THREE.MathUtils.smoothstep(t,.61,.74));
+        if (t > .74) for (const gun of guns) {
+          desired.copy(ship.position).sub(anchor).applyQuaternion(inverse).sub(gun.mount).normalize();
+          gun.body.quaternion.slerp(orientationQuat.setFromUnitVectors(FORWARD,desired), 1-Math.exp(-9*dt));
+        }
+      } else {
+        warpLight.opacity = Math.sin(t * Math.PI) * 0.88;
+        rim.scale.setScalar(0.26 + t * 1.12);
+        hull.visible = t >= 0.33;
+        hull.position.z = 670 * Math.pow(1 - t, 4);
+      }
       if (t === 1) {
         warp.visible = false;
         phase = "active";
@@ -119,8 +168,19 @@ export function createCarrier(view, tuning, center) {
     root.position.copy(anchor).addScaledVector(side, Math.sin(age * frequency) * 28);
     velocity.copy(side).multiplyScalar(Math.cos(age * frequency) * frequency * 28);
     port.position.copy(view.port).applyQuaternion(root.quaternion).add(root.position);
-    portLight.scale.setScalar(0.94 + 0.09 * Math.sin(age * 5.2));
+    if (view.arrival) portLight.material.uniforms.time.value = age;
+    else portLight.scale.setScalar(0.94 + 0.09 * Math.sin(age * 5.2));
     for (const gun of guns) {
+      if (gun.damage?.visible) {
+        const plume = gun.damage;
+        const elapsed = age - gun.disabledAt;
+        const heat = Math.max(0, 1-elapsed*.57) * (.84+.16*Math.sin(age*32));
+        plume.material.color.setRGB(.043+heat,.045+heat*.75,.06+heat*.53);
+        plume.material.opacity = .58+.42*heat;
+        plume.position.y = gun.mount.y + 3 + 3*Math.sin(elapsed*2);
+        plume.material.rotation = age*.67;
+        plume.scale.set(13+heat*4, 18+heat*7, 1);
+      }
       if (!gun.body.visible) continue;
       gun.position.copy(gun.mount).applyQuaternion(root.quaternion).add(root.position);
       between.copy(ship.position).sub(gun.position);
@@ -133,7 +193,8 @@ export function createCarrier(view, tuning, center) {
           gun.timer = 4.1 * tuning.rate;
           if (distance > 32 && distance < 367) {
             desired.copy(ship.position).addScaledVector(playerVelocity, Math.min(distance / 207, 1.25) * tuning.lead);
-            fire(gun, desired, 8, 200);
+            const launched = fire(gun, desired, 8, 200);
+            if (view.arrival && launched !== false) gun.flash = .13;
           }
         }
       } else {
@@ -141,14 +202,36 @@ export function createCarrier(view, tuning, center) {
         if (!gun.timer && distance > 55 && distance < 355 && between.normalize().dot(normal) > -0.21) gun.charging = GUN_CHARGE;
       }
       gun.barrage = Math.max(0, gun.barrage - dt);
-      gun.muzzle.visible = gun.charging > 0 || gun.barrage > 0;
-      if (gun.muzzle.visible) gun.muzzle.scale.setScalar(6 + 27 * (1 - gun.charging / GUN_CHARGE));
+      gun.muzzle.visible = gun.charging > 0 || gun.barrage > 0 || gun.flash > 0;
+      if (gun.warning) {
+        gun.warning.visible = gun.charging > 0;
+        gun.warning.scale.setScalar(3.2 + 7*gun.charging/GUN_CHARGE);
+      }
+      if (gun.muzzle.visible && view.arrival) {
+        const energy = 1 - gun.charging / GUN_CHARGE;
+        const flash = gun.flash / .13;
+        gun.muzzle.scale.setScalar(flash ? 17 + flash*42 : 11 + energy*24);
+        gun.muzzle.material.opacity = flash || .62 + .38*energy;
+        gun.muzzle.material.color.setRGB(1, .15 + energy*.65, .08 + flash*.92);
+        gun.flash = Math.max(0,gun.flash-dt);
+      } else if (gun.muzzle.visible) gun.muzzle.scale.setScalar(6 + 27 * (1 - gun.charging / GUN_CHARGE));
     }
   }
 
   function hitGun(gun) {
     if (!gun.body.visible || ++gun.hits < gun.armor) return false;
     gun.body.visible = false;
+    gun.muzzle.visible = false;
+    if (gun.damage) {
+      gun.disabledAt = age;
+      gun.damage.scale.set(14,18,1);
+      gun.damage.material.color.setRGB(1,.88,.73);
+      gun.damage.material.opacity = 1;
+      gun.damage.material.rotation = 0;
+      gun.damage.position.copy(gun.mount);
+      gun.damage.visible = true;
+      gun.warning.visible = false;
+    }
     gun.charging = 0;
     return true;
   }
@@ -161,6 +244,7 @@ export function createCarrier(view, tuning, center) {
     for (const gun of guns) {
       gun.charging = 0;
       gun.muzzle.visible = false;
+      if (gun.warning) gun.warning.visible = false;
     }
     portLight.scale.setScalar(0);
     view.breakup?.start();

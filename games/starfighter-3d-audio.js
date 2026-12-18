@@ -20,6 +20,7 @@ const CUES = {
   torpedoImpact: [thud(106, 29, .70, .32), hiss("lowpass", 3600, 220, .68, .32), hiss("bandpass", 1760, 800, .13, .16)],
   missileMiss: [thud(145, 73, .18, .14), hiss("lowpass", 1400, 450, .18, .17)],
   warp: [hiss("bandpass", 870, 2460, .22, .23), thud(122, 49, .26, .19, .10)],
+  controlApproach: [tone("triangle", 52, 146, 1.05, .21), hiss("bandpass", 185, 2100, 1.06, .26)],
   bossWarp: [hiss("bandpass", 160, 1850, .60, .29), thud(120, 36, .73, .34, .18), hiss("lowpass", 3900, 480, .22, .22, .24)],
   hyper: [hiss("bandpass", 260, 3150, 1.82, .25), tone("triangle", 63, 165, 1.79, .17)],
   hyperExit: [thud(172, 48, .34, .31), hiss("lowpass", 3900, 320, .32, .32)],
@@ -38,7 +39,7 @@ const CUES = {
 };
 const SPACING = { hostile: .095, allied: .14, armor: .05, breakup: .115, artillery: .20, artilleryImpact: .22,
   servo: .16, step: .10, charge: .32, warp: .19, cannon: .15 };
-const RANGE = { warp: [220, 1100], bossWarp: [320, 1500], step: [100, 440], servo: [70, 330],
+const RANGE = { warp: [220, 1100], controlApproach: [320, 1500], bossWarp: [320, 1500], step: [100, 440], servo: [70, 330],
   artillery: [180, 880], artilleryImpact: [165, 800], breakup: [230, 1100], torpedoImpact: [250, 1050] };
 
 export function createFlightAudio(host = globalThis) {
@@ -157,7 +158,8 @@ export function createFlightAudio(host = globalThis) {
       const source = part.noise ? context.createBufferSource() : context.createOscillator();
       const gain = context.createGain();
       gain.gain.setValueAtTime(SILENT, start);
-      gain.gain.exponentialRampToValueAtTime(part.level, start + (name === "hyper" ? part.seconds * .84 : Math.min(.014, part.seconds * .16)));
+      const swell = name === "hyper" || name === "controlApproach";
+      gain.gain.exponentialRampToValueAtTime(part.level, start + (swell ? part.seconds * .84 : Math.min(.014, part.seconds * .16)));
       gain.gain.exponentialRampToValueAtTime(SILENT, end);
       if (part.noise) {
         source.buffer = noise;

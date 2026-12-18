@@ -55,6 +55,8 @@ export function splitArmor(armor) {
     const axes = groups.map(() => []);
     const uv = source.geometry.attributes.uv;
     const panels = groups.map(() => []);
+    const color = source.geometry.attributes.color;
+    const colors = groups.map(() => []);
     for (let i = 0; i < pos.count; i += 3) {
       const x = (pos.getX(i) + pos.getX(i + 1) + pos.getX(i + 2)) / 3;
       const z = (pos.getZ(i) + pos.getZ(i + 1) + pos.getZ(i + 2)) / 3;
@@ -63,6 +65,7 @@ export function splitArmor(armor) {
         points[k].push(pos.getX(j), pos.getY(j), pos.getZ(j));
         axes[k].push(normals.getX(j), normals.getY(j), normals.getZ(j));
         if (uv) panels[k].push(uv.getX(j), uv.getY(j));
+        if (color) colors[k].push(color.getX(j), color.getY(j), color.getZ(j));
       }
       anchors[k].x += x; anchors[k].z += z; weights[k]++;
     }
@@ -72,6 +75,7 @@ export function splitArmor(armor) {
       geo.setAttribute("position", new THREE.Float32BufferAttribute(points[i], 3));
       geo.setAttribute("normal", new THREE.Float32BufferAttribute(axes[i], 3));
       if (uv) geo.setAttribute("uv", new THREE.Float32BufferAttribute(panels[i], 2));
+      if (color) geo.setAttribute("color", new THREE.Float32BufferAttribute(colors[i], 3));
       groups[i].add(new THREE.Mesh(geo, source.material));
     }
   }

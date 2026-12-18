@@ -19,7 +19,7 @@ function seededRandom(seed) {
   };
 }
 
-function createSky(scene) {
+function createSky(scene, hasPlanet) {
   const group = new THREE.Group();
   const sky = new THREE.Mesh(new THREE.SphereGeometry(2900, 28, 18), new THREE.ShaderMaterial({
     side: THREE.BackSide,
@@ -67,9 +67,16 @@ function createSky(scene) {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute("position", new THREE.Float32BufferAttribute(points, 3));
     geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
-    group.add(new THREE.Points(geometry, new THREE.PointsMaterial({
+    const stars = new THREE.PointsMaterial({
       size, sizeAttenuation: false, transparent: true, opacity, vertexColors: true, depthWrite: false, toneMapped: false, fog: false
-    })));
+    });
+    // The orbit backdrop writes a fixed depth. Off-axis stars on a sphere
+    // would otherwise be nearer than the planet and shine through the land.
+    if (hasPlanet) stars.onBeforeCompile = shader => {
+      shader.vertexShader = shader.vertexShader.replace("#include <project_vertex>",
+        "#include <project_vertex>\ngl_Position.z = .99999 * gl_Position.w;");
+    };
+    group.add(new THREE.Points(geometry, stars));
   }
   scene.add(group);
   return group;
@@ -301,7 +308,7 @@ export function createFlightScene(canvas, playerFighter, carrierVariant, tuningR
   const fleetBattle = carrierVariant === "longbow";
   const surfaceRun = carrierVariant === "trench";
   const snowBattle = carrierVariant === "hoth";
-  const sky = snowBattle ? null : createSky(scene);
+  const sky = snowBattle ? null : createSky(scene, !fleetBattle && !surfaceRun);
   if (snowBattle) scene.fog = new THREE.FogExp2("#bed5eb", .00075);
   const belt = fleetBattle || surfaceRun || snowBattle ? { rocks: [], draw() {} } : createRocks(scene);
   const orbit = fleetBattle || surfaceRun || snowBattle ? null : createVerdantPlanet(scene, renderer);
@@ -320,7 +327,7 @@ export function createFlightScene(canvas, playerFighter, carrierVariant, tuningR
   const drawFighterJumps = createFighterJumps(scene, drones.length);
   const trench = surfaceRun ? createTrench(scene, texture, tuningRate, fire) : null;
   const hoth = snowBattle ? createHoth(scene, tuningRate) : null;
-  const carrierView = trench || hoth ? null : createCarrierView(scene, texture, carrierVariant);
+  const carrierView = trench || hoth ? null : createCarrierView(scene, texture, carrierVariant, false, fire);
   if (carrierView) carrierView.breakup = createShipBreakup(carrierView, fire, fleetBattle ? 2 : 3, 5.2);
   const rings = [];
   for (const name of ["Thruster_L", "Thruster_R", "Thruster_Trim_L", "Thruster_Trim_R"]) {

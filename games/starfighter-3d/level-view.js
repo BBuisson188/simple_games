@@ -37,22 +37,27 @@ function bakePlanet(renderer) {
         vec3 n=vec3(cos(lon)*cos(lat),sin(lat),sin(lon)*cos(lat));
         vec3 p=n*3.6+vec3(8.4,2.15,-3.5);
         vec3 bend=vec3(fbm(p*1.18+7.9),fbm(p*1.12-4.7),fbm(p*1.23+vec3(0,5,2)))-.5;
-        float terrain=fbm(p+bend*1.5), shore=.505;
+        float terrain=fbm(p+bend*1.84), shore=.526;
         float coast=clamp(fwidth(terrain)*.72,.001,.017);
         float land=smoothstep(shore-coast,shore+coast,terrain);
         float shelf=smoothstep(shore-.11,shore,terrain);
-        vec3 water=mix(vec3(.012,.047,.124),vec3(.019,.123,.204),shelf*.64);
-        water=mix(water,vec3(.045,.255,.267),pow(shelf,10.0)*.68);
+        vec3 water=mix(vec3(.003,.019,.09),vec3(.008,.081,.212),shelf);
+        water=mix(water,vec3(.019,.36,.395),pow(shelf,12.0)*.83);
         float soil=fbm(n*25.0+vec3(8,3,10));
         float hills=smoothstep(.53,.71,terrain+(.5-abs(noise(p*16.0)-.5))*soil*.15);
-        vec3 forest=mix(vec3(.023,.112,.041),vec3(.111,.235,.060),smoothstep(.26,.69,soil));
-        forest=mix(forest,vec3(.297,.288,.167),hills*.61);
+        vec3 forest=mix(vec3(.008,.076,.036),vec3(.132,.335,.059),smoothstep(.33,.67,soil));
+        forest=mix(forest,vec3(.31,.25,.142),hills*.52);
+        forest *= .86 + .38*smoothstep(.27,.67,noise(p*46.0));
         float snow=smoothstep(.79,.96,abs(n.y)+soil*.13)*smoothstep(.46,.58,terrain);
         forest=mix(forest,vec3(.58,.67,.65),snow*.75);
-        vec3 atmosphere=n*vec3(5.2,9.7,5.2)+vec3(.8,-1.0,9.1);
+        vec3 atmosphere=n*vec3(7.4,16.,7.4)+vec3(.8,-1.0,9.1);
         vec3 wisps=vec3(noise(atmosphere*.8),noise(atmosphere*.84+4.2),noise(atmosphere*.72-6.1));
-        float cloud=fbm(atmosphere+wisps*2.5);
-        float vapor=smoothstep(.52,.76,cloud)*.86+smoothstep(.46,.64,cloud)*.10;
+        // Curl the bands around storm centers in the one-time bake.
+        vec2 swirl=n.xz-vec2(.46,.58);
+        float angle=3.8*exp(-36.*dot(swirl,swirl));
+        atmosphere.xz+=7.4*(mat2(cos(angle),sin(angle),-sin(angle),cos(angle))*swirl-swirl);
+        float cloud=fbm(atmosphere+wisps*1.62);
+        float vapor=smoothstep(.546,.748,cloud)*.86+smoothstep(.48,.67,cloud)*.12;
         gl_FragColor=vec4(mix(water,forest,land),vapor);
       }
     `
@@ -109,15 +114,17 @@ function bakePlanet(renderer) {
 
 export function createVerdantPlanet(scene, renderer) {
   const map = bakePlanet(renderer);
-  const position = new THREE.Vector3(-255, -1350, -2160);
-  const planet = new THREE.Mesh(new THREE.SphereGeometry(1460, 96, 64), new THREE.ShaderMaterial({
+  const position = new THREE.Vector3(-675, -1370, -2160);
+  const offset = new THREE.Vector3();
+  const radius = 1570;
+  const planet = new THREE.Mesh(new THREE.SphereGeometry(radius, 88, 56), new THREE.ShaderMaterial({
     uniforms: { atlas: { value: map }, drift: { value: 0 } }, toneMapped: false,
     vertexShader: `
       varying vec2 geography;
       varying vec3 surfacePoint;
       varying vec3 eye;
       void main() {
-        geography=uv;
+        geography=uv-vec2(.074,0.);
         surfacePoint=normal;
         eye=(modelMatrix*vec4(position,1.0)).xyz-cameraPosition;
         gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);
@@ -132,29 +139,68 @@ export function createVerdantPlanet(scene, renderer) {
       uniform sampler2D atlas;
       uniform float drift;
       void main() {
-        vec3 n=normalize(surfacePoint), view=-normalize(eye), light=normalize(vec3(-.42,.54,.68));
+        vec3 n=normalize(surfacePoint), view=-normalize(eye), light=normalize(vec3(-.86,.48,.28));
         vec3 surface=texture2D(atlas,geography).rgb;
         vec2 cloudUV=geography+vec2(drift,0.0);
         float clouds=texture2D(atlas,cloudUV).a;
         float shadow=texture2D(atlas,cloudUV+vec2(-.003,.003)).a;
-        float sun=max(0.0,dot(n,light));
+        float incidence=dot(n,light);
+        float sun=max(0.0,incidence);
         float ocean=smoothstep(.016,.074,surface.b-surface.g);
         float glint=pow(max(0.0,dot(n,normalize(light+view))),48.0)*ocean*(1.0-clouds);
-        vec3 base=surface*(1.0-shadow*.37)+vec3(.33,.42,.49)*glint;
-        base=mix(base,vec3(.66,.76,.80),clouds*.9);
+        vec3 base=surface*(1.0-shadow*.53)+vec3(.63,.59,.52)*glint;
+        base=mix(base,vec3(.85,.91,.97),clouds*.92);
         float limb=1.0-clamp(dot(n,view),0.0,1.0);
-        vec3 scatter=(pow(limb,3.5)*vec3(.035,.15,.33)+pow(limb,13.0)*vec3(.09,.32,.50))*(.27+.73*sun);
-        gl_FragColor=vec4(base*(.08+.88*pow(sun,.76))+scatter,1.0);
+        float day=smoothstep(-.15,.19,incidence);
+        vec3 scatter=(pow(limb,2.9)*vec3(.033,.18,.49)+pow(limb,11.0)*vec3(.32,.57,.83))*(.07+.53*day+.5*sun);
+        vec3 lit=base*(vec3(.014,.029,.067)+1.1*pow(sun,.76));
+        gl_FragColor=vec4(lit+scatter,1.0);
         #include <colorspace_fragment>
       }
     `
   }));
   planet.renderOrder = -9;
   planet.frustumCulled = false;
-  scene.add(planet);
+  // Only shade a thin annulus outside the horizon; no second globe or bloom pass.
+  const halo = new THREE.Mesh(new THREE.RingGeometry(.998,1.042,96), new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    vertexShader: `
+      varying vec2 disc;
+      varying float daylight;
+      void main(){
+        disc=position.xy;
+        vec3 point=(modelMatrix*vec4(position,1.)).xyz;
+        vec3 ray=normalize(point-cameraPosition);
+        vec3 center=modelMatrix[3].xyz-cameraPosition;
+        vec3 n=normalize(dot(center,ray)*ray-center);
+        daylight=.06+.94*smoothstep(-.14,.55,dot(n,normalize(vec3(-.86,.48,.28))));
+        gl_Position=projectionMatrix*viewMatrix*vec4(point,1.);
+        vec4 plane=projectionMatrix*vec4(0.,0.,-2500.,1.);
+        gl_Position.z=plane.z/plane.w*gl_Position.w;
+      }`,
+    fragmentShader: `
+      varying vec2 disc;
+      varying float daylight;
+      void main(){
+        float glow=clamp(1.-(length(disc)-1.)*24.,0.,1.);
+        gl_FragColor=vec4(.2,.58,1.,glow*glow*daylight*.77);
+      }`
+  }));
+  halo.frustumCulled = false;
+  scene.add(planet,halo);
   return {
     draw(time, camera) {
-      planet.position.copy(camera.position).add(position);
+      // Distant parallax, capped even during flyaways. The belt stays foreground.
+      offset.copy(camera.position).multiplyScalar(-.36);
+      // A shallow descent into orbit brings the curved horizon up as the
+      // pilot flies along the belt, without changing the actual flight path.
+      offset.y -= camera.position.z * .09;
+      offset.clampLength(0,470).add(position);
+      planet.position.copy(camera.position).add(offset);
+      const distance = offset.length();
+      halo.position.copy(planet.position);
+      halo.lookAt(camera.position);
+      halo.scale.setScalar(radius * distance / Math.sqrt(distance*distance-radius*radius));
       planet.material.uniforms.drift.value = time * .00012;
     },
     dispose() { map.dispose(); }

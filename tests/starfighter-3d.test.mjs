@@ -17,7 +17,7 @@ const { EXHAUST_Z, TRENCH_START_Z } = await import("../games/starfighter-3d/tren
 const { createManeuver, levelAttitude } = await import("../games/starfighter-3d/maneuvers.js");
 const { createHoth, hothSnow } = await import("../games/starfighter-3d/hoth.js");
 const { Ray, Scene, Matrix4 } = await import(three);
-const { createFleetBattle, createShipBreakup, WINGMEN } = await import("../games/starfighter-3d/level-view.js");
+const { createFleetBattle, createShipBreakup, createVerdantPlanet, WINGMEN } = await import("../games/starfighter-3d/level-view.js");
 const { createCarrierView } = await import("../games/starfighter-3d/carrier-view.js");
 const { createCarrier } = await import("../games/starfighter-3d/carrier.js");
 const { createCombatView, fireTexture } = await import("../games/starfighter-3d/combat-view.js");
@@ -149,6 +149,104 @@ test("full volleys share one batch and shield and fire effects clear on reset", 
   assert.equal(ripple.material.uniforms.broken.value, 1);
   draw(3, [], [], null, [], 0, false);
   assert.ok(!pool.visible && !ripple.visible && clouds.every(child => !child.visible));
+  disposeFlightMaterials(scene);
+});
+
+test("planet grows on approach, stays out of reach and retains a colored fallback", () => {
+  const scene = new Scene(), camera = new PerspectiveCamera();
+  let attempts = 0;
+  const orbit = createVerdantPlanet(scene, {
+    getRenderTarget() {}, setRenderTarget() {}, render() {}, resetState() {},
+    readRenderTargetPixels(target,x,y,w,h,pixels) { attempts++; pixels.fill(255); }
+  });
+  assert.equal(attempts, 2);
+  const [planet, halo] = scene.children;
+  const map = planet.material.uniforms.atlas.value;
+  assert.equal(map.image.width, 512);
+  assert.ok(map.image.data.some(byte => byte < 255));
+  camera.position.set(0, 33, 168);
+  orbit.draw(0,camera);
+  const distance = planet.position.distanceTo(camera.position);
+  camera.position.z = -860;
+  orbit.draw(2,camera);
+  assert.ok(planet.position.distanceTo(camera.position) < distance - 150);
+  for (const v of [[0,0,0],[-675,-1370,-2160],[1200,900,240]]) {
+    camera.position.set(...v);
+    orbit.draw(3,camera);
+    assert.ok(planet.position.distanceTo(camera.position) > planet.geometry.parameters.radius);
+    assert.ok(halo.position.equals(planet.position) && Number.isFinite(halo.scale.x));
+  }
+  orbit.dispose();
+  disposeFlightMaterials(scene);
+});
+
+test("Control Ship avoids blocked arrival lanes without moving rocks or changing clear approaches", () => {
+  const scene = new Scene(), ship = new Object3D(), center = new Vector3(0,0,-145);
+  const rocks = [];
+  const carrier = createCarrier(createCarrierView(scene,fireTexture()),getDifficulty("standard"),center,rocks);
+  ship.position.set(0,-170,168);
+  carrier.start(ship.position,ship.quaternion);
+  assert.deepEqual(carrier.subject.toArray(), [0,63,-287]);
+  const position = ship.position.clone().lerp(carrier.subject,.45);
+  rocks.push({ position: position.clone(), radius: 36 });
+  carrier.start(ship.position,ship.quaternion);
+  const sightline = new Ray(ship.position,carrier.subject.clone().sub(ship.position).normalize());
+  assert.ok(sightline.distanceToPoint(position) > 36);
+  assert.ok(rocks[0].position.equals(position));
+  assert.ok(carrier.subject.distanceTo(center) <= 915);
+  disposeFlightMaterials(scene);
+});
+
+test("Control Ship arrival, charge, volley, gun damage, breakup and reset stay synchronized", () => {
+  const scene = new Scene(), ship = new Object3D(), zero = new Vector3();
+  const view = createCarrierView(scene,fireTexture());
+  view.breakup = createShipBreakup(view,fireTexture(),3,5.2);
+  const carrier = createCarrier(view,getDifficulty("standard"),zero);
+  const sounds = [], shots = [];
+  const tick = dt => carrier.update(dt,ship,zero,(...args) => shots.push(args),()=>{},cue=>sounds.push(cue));
+  ship.position.set(0,63,168);
+  carrier.start(ship.position,ship.quaternion);
+  tick(.75);
+  assert.ok(view.warp.visible && !view.hull.visible);
+  tick(.33);
+  assert.ok(view.warp.visible && view.hull.visible);
+  tick(.30);
+  assert.equal(carrier.phase,"active");
+  assert.deepEqual(sounds,["bossWarp"]);
+  assert.ok(!view.warp.visible);
+  assert.equal(carrier.guns.length,2);
+  ship.position.z -= 205;
+  tick(1.76);
+  const [first, second] = carrier.guns;
+  assert.ok(first.warning.visible && !second.warning.visible);
+  const initial = first.warning.scale.x;
+  tick(.8);
+  assert.ok(first.warning.scale.x < initial);
+  assert.equal(shots.length,0);
+  tick(.15);
+  assert.equal(shots.length,1);
+  assert.equal(shots[0][3],200);
+  assert.ok(!first.warning.visible && first.muzzle.visible);
+  const aim = new Ray(ship.position,carrier.port.position.clone().sub(ship.position).normalize());
+  assert.ok(carrier.frontFacing(ship.position));
+  assert.ok(carrier.distanceToHull(aim) > ship.position.distanceTo(carrier.port.position)-carrier.port.radius);
+  for(let i=0;i<first.armor;i++) carrier.hitGun(first);
+  assert.ok(first.damage.visible && !first.body.visible);
+  carrier.defeat();
+  tick(2.1);
+  assert.ok(!view.fittings.visible);
+  let fragments = 0;
+  view.hull.traverseVisible(part => {
+    if (!part.material?.vertexColors) return;
+    const {color,position,uv} = part.geometry.attributes;
+    assert.equal(color.count,position.count);
+    assert.equal(uv.count,position.count);
+    fragments++;
+  });
+  assert.ok(fragments > 1);
+  carrier.reset();
+  assert.ok(!first.damage.visible && first.body.visible && !first.muzzle.visible && !first.warning.visible);
+  assert.ok(view.portLight.visible && view.fittings.visible);
   disposeFlightMaterials(scene);
 });
 

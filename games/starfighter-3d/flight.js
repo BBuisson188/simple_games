@@ -39,7 +39,7 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
   const patrol = createPatrol(drones, rocks, tuning, battle || trench ? 0 : 1, Boolean(battle), Boolean(trench));
   const level = trench ? 4 : hoth ? 3 : battle ? 2 : 1;
   const stageScore = createStageScore(run, level, hoth ? 0 : patrol.scoringQuota);
-  const carrier = hoth ?? trench ?? createCarrier(carrierView, tuning, CENTER);
+  const carrier = hoth ?? trench ?? createCarrier(carrierView, tuning, CENTER, rocks);
   const flyaway = createFlyaway(ship, camera);
   const aimCone = Math.cos(THREE.MathUtils.degToRad(tuning.aim));
   const lockCone = Math.cos(THREE.MathUtils.degToRad(tuning.lockAngle));
@@ -347,7 +347,7 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
   }
 
   function fireHostile(enemy, destination, offset = 3, pace = HOSTILE_SPEED) {
-    if (hostileBolts.length >= 12) return;
+    if (hostileBolts.length >= 12) return false;
     const heading = destination.clone().sub(enemy.position).normalize();
     const origin = enemy.position.clone().addScaledVector(heading, offset);
     playCue(enemy.kind === "gun" ? "cannon" : "hostile", origin);
@@ -356,6 +356,7 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
       velocity: heading.clone().multiplyScalar(pace),
       orientation: new THREE.Quaternion().setFromUnitVectors(UP, heading), life: enemy.kind === "gun" ? 2.0 : 1.65
     });
+    return true;
   }
 
   function showBurst(position, speedLimit) {
@@ -745,7 +746,7 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
       ? ship.position.z - EXHAUST_Z <= EXHAUST_OPEN_DISTANCE && ship.position.z >= EXHAUST_Z
       : patrol.complete)) {
       carrier.start(ship.position, canonical);
-      if (!trench) playCue("bossWarp", carrier.subject);
+      if (!trench) playCue(battle ? "bossWarp" : "controlApproach", carrier.subject);
       if (!trench) shields = Math.min(tuning.shields, shields + 1);
     }
     battle?.update(dt, patrol, carrier, ship.position, aftermathBurst, playCue);
