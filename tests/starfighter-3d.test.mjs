@@ -16,7 +16,56 @@ const { createFighterJumps } = await import("../games/starfighter-3d/jump-view.j
 const { EXHAUST_Z, TRENCH_START_Z } = await import("../games/starfighter-3d/trench.js");
 const { createManeuver, levelAttitude } = await import("../games/starfighter-3d/maneuvers.js");
 const { createHoth, hothSnow } = await import("../games/starfighter-3d/hoth.js");
-const { Ray, Scene } = await import(three);
+const { Ray, Scene, Matrix4 } = await import(three);
+const { createFleetBattle, WINGMEN } = await import("../games/starfighter-3d/level-view.js");
+const { createRebelFighter } = await import("../games/starfighter-3d/rebel-view.js");
+
+test("wingman detail changes do not count as kills or duplicate ships", () => {
+  const scene = new Scene(), camera = new PerspectiveCamera();
+  const fleet = createFleetBattle(scene, null, createRebelFighter());
+  fleet.reset();
+  const batches = scene.children.filter(child => child.isInstancedMesh);
+  assert.ok(batches.length > 0);
+  const check = () => {
+    fleet.drawWingmen(camera);
+    let nearby = 0;
+    scene.traverseVisible(child => { if (child.name === "Rebel Fighter") nearby++; });
+    assert.equal(fleet.allies, WINGMEN);
+    for (const batch of batches) assert.equal(batch.count + nearby, WINGMEN);
+    return nearby;
+  };
+  camera.position.set(0, 33, 168);
+  assert.equal(check(), 0);
+  camera.position.set(22, 9, -101);
+  assert.ok(check() > 0);
+  camera.position.z = 500;
+  assert.equal(check(), 0);
+});
+
+test("instanced walker legs match their animated joints through a fall and restart", () => {
+  const hoth = createHoth(new Scene());
+  const walker = hoth.walkers[0];
+  const check = () => {
+    for (const [i, leg] of walker.legs.entries()) {
+      for (const [j, node] of [leg.hip, leg.knee, leg.ankle].entries()) {
+        for (const mesh of walker.legMeshes[j]) {
+          const instance = new Matrix4();
+          mesh.getMatrixAt(i, instance);
+          instance.premultiply(mesh.matrixWorld);
+          assert.ok(instance.elements.every((v, k) => Math.abs(v - node.matrixWorld.elements[k]) < .0001));
+        }
+      }
+    }
+  };
+  const tick = () => hoth.update(.45, new Object3D(), new Vector3(), () => {}, () => {});
+  tick();
+  check();
+  hoth.hitPort(walker.port, () => {});
+  tick();
+  check();
+  hoth.reset();
+  check();
+});
 
 const storage = new Map();
 globalThis.localStorage = {

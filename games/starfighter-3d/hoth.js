@@ -156,6 +156,21 @@ export function createHoth(scene, tuningRate = 1) {
     return { mesh, from: new THREE.Vector3(), to: new THREE.Vector3(), age: 2 };
   });
   let clock, volley, nextVolley, phase, remaining, finale;
+  // All sixteen legs use the same three rigid pieces. Keep the original
+  // transform hierarchy for footstep audio, but draw four legs per walker at once.
+  const legParts = ["hip", "knee", "ankle"].map((joint, index) => {
+    const batch = makeCraftBatch();
+    if (index < 2) {
+      batch.box(armorSkin, [index ? 8.1 : 9.8, index ? 23 : 25, 7.2], [0, -11.2, 0]);
+      batch.box(steel, [4.2, 16, 1.5], [0, -11, 3.9]);
+      cylinder(batch, steel, index ? 5.1 : 6.4, 10.5, [0, -1.1, 0], [0, 0, Math.PI / 2]);
+      cylinder(batch, armorSkin, index ? 3.7 : 4.6, 11.4, [0, -1.1, 0], [0, 0, Math.PI / 2]);
+    } else {
+      batch.put(steel, new THREE.CylinderGeometry(5, 8, 5, 8), [0, -2, 1.3]);
+      batch.box(armorSkin, [12, 2.2, 14], [0, -4, 2.5]);
+    }
+    return { joint, pieces: batch.compile().children };
+  });
   const walkers = placements.map(([x, z], i) => {
     const root = new THREE.Group();
     const chassis = new THREE.Group();
@@ -185,21 +200,15 @@ export function createHoth(scene, tuningRate = 1) {
       knee.position.y = -24;
       ankle.position.y = -22;
       hip.add(knee); knee.add(ankle); chassis.add(hip);
-      for (const [index, part] of [hip, knee, ankle].entries()) {
-        const batch = makeCraftBatch();
-        if (index < 2) {
-          batch.box(armorSkin, [index ? 8.1 : 9.8, index ? 23 : 25, 7.2], [0, -11.2, 0]);
-          batch.box(steel, [4.2, 16, 1.5], [0, -11, 3.9]);
-          cylinder(batch, steel, index ? 5.1 : 6.4, 10.5, [0, -1.1, 0], [0, 0, Math.PI / 2]);
-          cylinder(batch, armorSkin, index ? 3.7 : 4.6, 11.4, [0, -1.1, 0], [0, 0, Math.PI / 2]);
-        } else {
-          batch.put(steel, new THREE.CylinderGeometry(5, 8, 5, 8), [0, -2, 1.3]);
-          batch.box(armorSkin, [12, 2.2, 14], [0, -4, 2.5]);
-        }
-        part.add(batch.compile());
-      }
       legs.push({ hip, knee, ankle, phase: (side === end ? 0 : Math.PI) + end * .27 });
     }
+    const legMeshes = legParts.map(({ pieces }) => pieces.map(({ geometry, material }) => {
+      const mesh = new THREE.InstancedMesh(geometry, material, legs.length);
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 27, 0), 48);
+      chassis.add(mesh);
+      return mesh;
+    }));
     const guns = [-1, 1].map((side, j) => {
       const model = new THREE.Group();
       model.position.set(side * 9.7, 59, 41);
@@ -224,10 +233,11 @@ export function createHoth(scene, tuningRate = 1) {
     chassis.add(marker);
     const port = { ...weak, kind: "port", model: marker, position: new THREE.Vector3(), velocity: new THREE.Vector3(),
       normal, radius: 4.9, index: i };
-    return { root, chassis, legs, guns, port, x, z, i, fall: -1, nextBurst: 0, hull: new THREE.Box3(), head: new THREE.Box3() };
+    return { root, chassis, legs, legMeshes, guns, port, x, z, i, fall: -1, nextBurst: 0, hull: new THREE.Box3(), head: new THREE.Box3() };
   });
   const guns = walkers.flatMap((walker) => walker.guns);
 
+  const jointMatrix = new THREE.Matrix4();
   function positionWalker(walker, age, cue) {
     const { root, chassis, port, i, x, z, legs } = walker;
     const walking = walker.fall < 0;
@@ -246,6 +256,16 @@ export function createHoth(scene, tuningRate = 1) {
       ankle.rotation.x = -(hip.rotation.x + knee.rotation.x) * .76;
     }
     root.updateMatrixWorld(true);
+    for (const [index, leg] of legs.entries()) {
+      jointMatrix.identity();
+      for (let j = 0; j < legParts.length; j++) {
+        jointMatrix.multiply(leg[legParts[j].joint].matrix);
+        for (const mesh of walker.legMeshes[j]) mesh.setMatrixAt(index, jointMatrix);
+      }
+    }
+    for (const meshes of walker.legMeshes) {
+      for (const mesh of meshes) mesh.instanceMatrix.needsUpdate = true;
+    }
     if (marching) {
       for (const leg of legs) {
         const lifted = Math.sin(cycle + leg.phase) > 0;

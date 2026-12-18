@@ -195,20 +195,21 @@ export function createTrench(scene, texture, tuningRate = 1) {
   boxMesh(trap, glow("#141e2b"), [12.8, 12.8, .2], [0, 0, -.8]);
   boxMesh(trap, lamps, [12, .44, .3], [0, 9.6, .04]);
   const guidance = glow("#5ee4df");
-  const runway = new THREE.Group();
-  deck.add(runway);
+  const lights = makeCraftBatch();
   const hatch = boxMesh(shield, panels, [18, 19, 2.2], [0, 0, 1.2]);
   boxMesh(hatch, lamps, [12, .9, .31], [0, 1.4, 1.24]);
   for (const side of [-1, 1]) {
     for (const z of [25, 46, 68, 93, 128, 171, 228, 295, 355, 444, 520, 625, 745, 875, 1015, 1165, 1325, 1505, 1705, 1915, 2070]) {
-      boxMesh(runway, z < 355 ? guidance : lamps, [2.3, .16, 12], [side * 19, TRENCH_FLOOR + .14, EXHAUST_Z + z]);
+      lights.box(z < 355 ? guidance : lamps, [2.3, .16, 12], [side * 19, TRENCH_FLOOR + .14, EXHAUST_Z + z]);
     }
     for (const z of [305, 490, 875, 1325, 1705, 2070]) {
       boxMesh(deck, panels, [5, 9, 7.7], [side * 48, 4.1, EXHAUST_Z + z]);
       boxMesh(deck, lamps, [2.9, .36, 1.83], [side * 47.2, 8.65, EXHAUST_Z + z]);
-      boxMesh(runway, guidance, [2.65, .85, 1.6], [side * 47.2, 9, EXHAUST_Z + z]);
+      lights.box(guidance, [2.65, .85, 1.6], [side * 47.2, 9, EXHAUST_Z + z]);
     }
   }
+  const runway = lights.compile();
+  deck.add(runway);
   const guns = [[-61, 7, 65], [61, 7, -350], [-61, 7, -779]].map((position, i) => {
     const mount = new THREE.Vector3(...position);
     const body = new THREE.Group();

@@ -109,8 +109,9 @@ function createRocks(scene) {
         diffuseColor.rgb *= 1.0 + .23 * mottling + .19 * roughGrain;`
     );
   };
-  for (let type = 0; type < 4; type++) {
-    const base = new THREE.IcosahedronGeometry(1, type < 2 ? 6 : 4);
+  for (let batch = 0; batch < 8; batch++) {
+    const type = batch % 4;
+    const base = new THREE.IcosahedronGeometry(1, batch >= 4 ? 2 : type < 2 ? 6 : 4);
     base.deleteAttribute("normal");
     base.deleteAttribute("uv");
     const geometry = mergeVertices(base);
@@ -129,6 +130,8 @@ function createRocks(scene) {
     geometry.computeVertexNormals();
     geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
     const instances = new THREE.InstancedMesh(geometry, material, 27);
+    // Cull individual rocks below. The membership of each batch changes every frame.
+    instances.frustumCulled = false;
     instances.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     clusters.push(instances);
     scene.add(instances);
@@ -147,17 +150,30 @@ function createRocks(scene) {
     rocks.push({ position: new THREE.Vector3(x, y, z), radius, rotation, turn: (random() - 0.5) * 0.24 });
   }
   const dummy = new THREE.Object3D();
-  function draw(time) {
+  const frustum = new THREE.Frustum();
+  const projection = new THREE.Matrix4();
+  const bounds = new THREE.Sphere();
+  function draw(time, camera) {
+    frustum.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    for (const cluster of clusters) cluster.count = 0;
     for (const [i, rock] of rocks.entries()) {
+      bounds.set(rock.position, rock.radius * 1.55);
+      if (!frustum.intersectsSphere(bounds)) continue;
+      // Hysteresis keeps a small distant rock from flickering between meshes.
+      const cutoff = rock.radius * (rock.distant ? 40 : 46);
+      rock.distant = camera.position.distanceToSquared(rock.position) > cutoff * cutoff;
+      const cluster = clusters[i % 4 + (rock.distant ? 4 : 0)];
       dummy.position.copy(rock.position);
       dummy.rotation.set(rock.rotation.x, rock.rotation.y + rock.turn * time, rock.rotation.z);
       dummy.scale.setScalar(rock.radius);
       dummy.updateMatrix();
-      clusters[i % 4].setMatrixAt(Math.floor(i / 4), dummy.matrix);
+      cluster.setMatrixAt(cluster.count++, dummy.matrix);
     }
-    for (const cluster of clusters) cluster.instanceMatrix.needsUpdate = true;
+    for (const cluster of clusters) {
+      cluster.visible = cluster.count > 0;
+      if (cluster.visible) cluster.instanceMatrix.needsUpdate = true;
+    }
   }
-  draw(0);
   return { rocks, draw };
 }
 
@@ -182,6 +198,7 @@ export function disposeFlightMaterials(scene) {
   const materials = new Set();
   const textures = new Set();
   scene.traverse((object) => {
+    if (object.isInstancedMesh) object.dispose();
     if (object.geometry) geometries.add(object.geometry);
     if (object.material) {
       for (const material of [object.material].flat()) {
@@ -314,7 +331,17 @@ export function createFlightScene(canvas, playerFighter, carrierVariant, tuningR
     trench?.draw(camera);
     hoth?.draw(camera);
     battle?.hyperspace(introAge, camera);
-    belt.draw(time);
+    // Warm the battlefield shaders on the initial frame, then draw only the
+    // opaque tunnel until the reveal. Simulation and audio still run normally.
+    if (battle && introAge > 0 && introAge < 1.86) {
+      const mask = camera.layers.mask;
+      camera.layers.set(1);
+      try { renderer.render(scene, camera); }
+      finally { camera.layers.mask = mask; }
+      return;
+    }
+    battle?.drawWingmen(camera);
+    belt.draw(time, camera);
     for (const { halo, scale } of rings) {
       halo.scale.setScalar(scale * (boosting ? 3.04 + Math.sin(time * 35) * 0.24 : 2.06));
       halo.material.opacity = boosting ? 1 : 0.74;

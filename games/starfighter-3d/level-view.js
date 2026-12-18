@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { createCarrierView } from "./carrier-view.js";
 import { createBlastPool, splitArmor } from "./aftermath.js";
+import { armor, glow, loft, makeCraftBatch, plate } from "./craft-geometry.js";
 
 const SCREEN = `varying vec2 pixel; void main(){pixel=position.xy;gl_Position=vec4(position.xy,0.0,1.0);}`;
 
@@ -187,6 +188,7 @@ function createHyperspace(scene) {
     `
   }));
   mesh.renderOrder = 100;
+  mesh.layers.enable(1);
   mesh.frustumCulled = false;
   scene.add(mesh);
   return (time, camera) => {
@@ -317,6 +319,43 @@ export function wingmanSkill(friendly, hostile) {
   return friendly > hostile ? "Rookie" : friendly === hostile ? "Standard" : "Ace";
 }
 
+// At squadron distances the individual panels are smaller than a pixel.
+// Preserve the two silhouettes, wing markings and engine locations instead.
+function distantWingmen(scene, rebel) {
+  const b = makeCraftBatch();
+  const hull = armor("#c7c5bb", .28), dark = armor("#323a4b");
+  const stripe = armor("#b84d44"), core = glow("#ffd4b8");
+  b.put(hull, loft([[rebel ? -5.5 : -4.8, 0, 0, .32, .2], [-1, 0, 0, 1.1, .6],
+    [rebel ? 3.7 : 2.75, 0, 0, .91, .52]], 6));
+  b.box(dark, [1.12, .64, 1.95], [0, .72, -1.54]);
+  for (const s of [-1, 1]) {
+    const x = s * (rebel ? 1.49 : 1.65), z = rebel ? 4.05 : 2.72;
+    b.put(dark, loft([[-.55, x, 0, .69, .68], [z, x, 0, .79, .79]], 8));
+    b.put(core, new THREE.CircleGeometry(.58, 8), [x, 0, z + .02]);
+    if (rebel) {
+      b.put(core, new THREE.CircleGeometry(.25, 6), [x, -1.03, z + .14]);
+      for (const t of [-1, 1]) {
+        const bank = s * t * .255;
+        b.box(hull, [4.4, .24, 1.61], [s * 3.18, t * 1.29 - .34, .96], [0, s * .24, bank]);
+        b.box(stripe, [1.04, .27, 1.65], [s * 3.88, t * 1.47 - .34, .79], [0, s * .24, bank]);
+        b.box(dark, [.34, .39, 3.1], [s * 5.08, t * 1.82 - .34, -.8]);
+      }
+    } else {
+      b.put(hull, plate([[s * .8, -1.2], [s * 2.7, -.93], [s * 5.4, 1.2],
+        [s * 4.75, 1.91], [s, 2.33]], .26).rotateX(Math.PI / 2), [0, .13, 0]);
+      b.beam(hull, [s * 2.76, .18, 1.3], [s * 3.26, 1.2, 1.48], .25, .91);
+      b.box(stripe, [1.2, .28, .43], [s * 3.8, .14, .42], [0, -s * .55, 0]);
+    }
+  }
+  return b.compile().children.map(({ geometry, material }) => {
+    const mesh = new THREE.InstancedMesh(geometry, material, WINGMEN);
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.frustumCulled = false;
+    scene.add(mesh);
+    return mesh;
+  });
+}
+
 export function createFleetBattle(scene, texture, playerFighter) {
   const hyperspace = createHyperspace(scene);
   const wrecks = [0, 1].map((i) => {
@@ -336,11 +375,32 @@ export function createFleetBattle(scene, texture, playerFighter) {
     scene.add(mesh);
     return mesh;
   });
+  const distant = distantWingmen(scene, playerFighter.name === "Rebel Fighter");
   const mates = Array.from({ length: WINGMEN }, (_, i) => {
-    const ship = playerFighter.clone();
+    // Simulation uses ship.visible for alive/dead, independent of model detail.
+    const ship = new THREE.Group();
+    const detail = playerFighter.clone();
+    ship.add(detail);
     scene.add(ship);
-    return { ship, i, timer: 0, down: -1, warn: -1 };
+    return { ship, detail, i, timer: 0, down: -1, warn: -1 };
   });
+  function drawWingmen(camera) {
+    let count = 0;
+    for (const { ship, detail } of mates) {
+      if (!ship.visible) continue;
+      const threshold = detail.visible ? 185 : 165;
+      detail.visible = ship.position.distanceToSquared(camera.position) < threshold * threshold;
+      if (detail.visible) continue;
+      ship.updateMatrix();
+      for (const mesh of distant) mesh.setMatrixAt(count, ship.matrix);
+      count++;
+    }
+    for (const mesh of distant) {
+      mesh.visible = count > 0;
+      mesh.count = count;
+      if (count) mesh.instanceMatrix.needsUpdate = true;
+    }
+  }
   const shots = [];
   const end = new THREE.Vector3();
   const delta = new THREE.Vector3();
@@ -368,7 +428,8 @@ export function createFleetBattle(scene, texture, playerFighter) {
       breakup.start();
       breakup.draw(0, () => {});
     });
-    for (const { ship, i } of mates) {
+    for (const { ship, i, detail } of mates) {
+      detail.visible = true;
       const openings = [[-214, 39, -123], [197, 71, -201], [-116, 113, -261], [22, 9, -101],
         [98, -38, -273], [-257, -36, -302], [231, 138, -371]];
       ship.position.set(...openings[i]);
@@ -504,5 +565,5 @@ export function createFleetBattle(scene, texture, playerFighter) {
       mesh.visible = true;
     }
   }
-  return { reset, update, hyperspace, get skill() { return skill; }, get allies() { return mates.filter(alive).length; } };
+  return { reset, update, hyperspace, drawWingmen, get skill() { return skill; }, get allies() { return mates.filter(alive).length; } };
 }
