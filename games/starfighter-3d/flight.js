@@ -442,7 +442,13 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
           victim = enemy;
           closest = hit;
         }
-        if (victim) {
+        // Ambient ground troops can absorb a laser before it hits the snow.
+        // Never add them to the target selector, score, or torpedo checks.
+        const trooper = hoth?.hitTrooper(ray,closest);
+        if (trooper) {
+          playCue("artilleryImpact",trooper,.65);
+          blocked = true;
+        } else if (victim) {
           const destroyed = victim.kind === "gun" ? carrier.hitGun(victim) : patrol.hit(victim);
           if (destroyed) stageScore.kill(victim.kind);
           playCue(destroyed ? (victim.kind === "gun" ? "turret" : "fighterDown") : "armor", victim.position);

@@ -484,6 +484,55 @@ test("Hoth has four different clear torpedo approaches, eight independent guns, 
   assert(belowGround.y > hothSnow(5, 0));
 });
 
+test("Hoth squads follow each walker, take swept laser hits and return on restart", () => {
+  const scene=new Scene(), hoth=createHoth(scene), ship=new Object3D();
+  const {troops,walkers}=hoth, velocity=new Vector3();
+  assert.equal(troops.length,24);
+  for (const walker of walkers) {
+    assert.equal(troops.filter(t=>t.walker===walker).length,6);
+  }
+  const first=troops[0], start=first.position.clone();
+  ship.position.set(0,90,168);
+  hoth.update(.25,ship,velocity,assert.fail,assert.fail);
+  assert.ok(!start.equals(first.position));
+  const ray=new Ray(first.position.clone().add(new Vector3(0,12,0)),new Vector3(0,-1,0));
+  assert.equal(hoth.hitTrooper(ray,7),null);
+  assert.ok(first.alive);
+  assert.equal(hoth.hitTrooper(ray,17),first.position);
+  assert.equal(hoth.hitTrooper(ray,17),null);
+  assert.ok(!first.alive);
+  assert.equal(hoth.remaining,4);
+  assert.ok(hoth.guns.every(g=>g.hits===0 && g.model.visible));
+  hoth.reset();
+  assert.ok(troops.every(t=>t.alive));
+  assert.ok(start.equals(first.position));
+  disposeFlightMaterials(scene);
+});
+
+test("Hoth infantry fire is cosmetic and base artillery can take out a trooper", () => {
+  const scene=new Scene(), hoth=createHoth(scene), ship=new Object3D(), speed=new Vector3();
+  ship.position.set(0,64,-518);
+  const outpost=scene.getObjectByName("Hoth outpost");
+  assert.equal(outpost.children.length,2);
+  for (const mesh of outpost.children) assert.ok(mesh.geometry.attributes.position.array.every(Number.isFinite));
+  for (const gun of hoth.guns) {
+    hoth.hitGun(gun);
+    hoth.hitGun(gun);
+  }
+  for (let i=0;i<12;i++) hoth.update(.05,ship,speed,assert.fail,assert.fail);
+  const bolts=scene.getObjectByName("Energy bolts");
+  assert.ok(bolts.count>=2);
+  assert.ok(hoth.troops.every(unit=>unit.alive));
+  for (let i=0;i<58;i++) hoth.update(.05,ship,speed,assert.fail,assert.fail);
+  assert.equal(hoth.troops.filter(t=>!t.alive).length,1);
+  assert.equal(hoth.remaining,4);
+  assert.ok(hoth.batteries.every(b=>b.hits===0));
+  hoth.reset();
+  assert.equal(bolts.count,0);
+  assert.ok(hoth.troops.every(unit=>unit.alive));
+  disposeFlightMaterials(scene);
+});
+
 test("Hoth batteries only take return fire outside player range; attrition never kills a walker", () => {
   const scene = new Scene(), hoth = createHoth(scene), ship = new Object3D(), speed = new Vector3();
   let shots = 0;

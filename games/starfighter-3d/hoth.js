@@ -1,5 +1,7 @@
 import * as THREE from "three";
-import { armor, glow, loft, makeCraftBatch, paintedMetal, plateFinish } from "./craft-geometry.js";
+import { glow, loft, makeCraftBatch, paintedMetal } from "./craft-geometry.js";
+import { buildOutpost, outpostSnow, batteryModel, MUZZLE_X, MUZZLE_Y, MUZZLE_Z } from "./hoth-base.js";
+import { createInfantry, TROOP_SCALE } from "./hoth-infantry.js";
 import { createTracers, fireTexture } from "./combat-view.js";
 import { createEruptions } from "./aftermath.js";
 
@@ -50,15 +52,19 @@ function snowFinish(material) {
 }
 
 function buildLandscape(scene) {
-  const snow = new THREE.PlaneGeometry(4600, 4200, 154, 142);
+  // Keep the 30 m grid underfoot. Spend fewer vertices on the distant peaks.
+  const cols=110, rows=104, step=30, stride=cols+1;
+  const snow = new THREE.PlaneGeometry(cols*step,rows*step,cols,rows);
+  const extend = (v, scale) => v+Math.sign(v)*Math.max(0,Math.abs(v)-720)*scale;
   snow.rotateX(-Math.PI / 2);
-  snow.translate(0, 0, -320);
   const p = snow.attributes.position;
+  const map=outpostSnow();
   const colors = new Float32Array(p.count * 3);
   const white = new THREE.Color("#e0edf9"), blue = new THREE.Color("#7893ac"), tint = new THREE.Color();
   for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i), z = p.getZ(i), y = hothSnow(x, z);
-    p.setY(i, y);
+    const x = extend(p.getX(i),650/930), z = extend(p.getZ(i),540/840)-320, y = hothSnow(x, z);
+    p.setXYZ(i,x,y,z);
+    snow.attributes.uv.setXY(i,.5+x/(2*map.image.width),.5+z/(2*map.image.height));
     const wind = .5 + .5 * Math.sin(x * .064 + z * .018) * Math.cos(z * .058 - x * .021);
     const pitch = Math.abs(hothSnow(x + 6, z) - y) / 6;
     tint.copy(white).lerp(blue, THREE.MathUtils.clamp(.09 * wind + pitch * .62, 0, .76));
@@ -66,7 +72,7 @@ function buildLandscape(scene) {
   }
   snow.setAttribute("color", new THREE.BufferAttribute(colors, 3));
   snow.computeVertexNormals();
-  scene.add(new THREE.Mesh(snow, snowFinish(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .94 }))));
+  scene.add(new THREE.Mesh(snow, snowFinish(new THREE.MeshStandardMaterial({ map, vertexColors: true, roughness: .94 }))));
   const sky = new THREE.Mesh(new THREE.SphereGeometry(3100, 28, 14), new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false,
     vertexShader: "varying vec3 dir; void main(){dir=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}",
@@ -82,7 +88,16 @@ function buildLandscape(scene) {
     }`
   }));
   scene.add(sky);
-  return sky;
+  // Interpolate the two triangles of the actual 30 m snow grid under each
+  // small unit so shadows and boots stay planted during low flybys.
+  function ground(x,z) {
+    const u=x/step+cols/2, v=(z+320)/step+rows/2;
+    const col=Math.floor(u), row=Math.floor(v);
+    const tx=u-col, tz=v-row, index=row*stride+col;
+    const a=p.getY(index), b=p.getY(index+1), c=p.getY(index+stride), d=p.getY(index+stride+1);
+    return tx+tz<=1 ? a+(b-a)*tx+(c-a)*tz : d+(c-d)*(1-tx)+(b-d)*(1-tz);
+  }
+  return { sky, ground };
 }
 
 function cylinder(batch, material, radius, length, position, rotation, open = false) {
@@ -90,38 +105,28 @@ function cylinder(batch, material, radius, length, position, rotation, open = fa
 }
 
 // Decorative artillery is deliberately separate from the player's projectile,
-// targeting, scoring and damage systems. Only these six mounts count hits.
-function createDefense(scene, batteries, walkers, paint, lamps, effects) {
-  const b = makeCraftBatch(paint,.055);
-  const metal = new THREE.Color("#b8c9d6"), dark = new THREE.Color("#334055");
-  b.put(dark,new THREE.CylinderGeometry(11,14,5,10),[0,-4,0]);
-  b.put(metal,loft([[-9,0,0,7,4],[-4,0,1,12,6],[6,0,1,11,5],[10,0,0,9,3]],8,.36));
-  b.box(dark,[14,8,10],[0,1,7]);
-  for (const s of [-1,1]) {
-    b.box(lamps,[1,1.5,6],[s*11.4,1,-1]);
-    cylinder(b,dark,2.1,23,[s*4,1,19],[Math.PI/2,0,0]);
-    cylinder(b,metal,2.65,5,[s*4,1,28],[Math.PI/2,0,0]);
-    b.box(lamps,[4,1.5,1],[s*4,0,-9]);
-  }
-  const mounts = b.compile().children.map(({geometry,material})=>{
+// targeting, scoring and damage systems. Only walker fire damages the mounts.
+function createDefense(scene, batteries, walkers, paint, lamps, effects, infantry) {
+  const mounts = batteryModel(paint,lamps).children.map(({geometry,material})=>{
     const mesh = new THREE.InstancedMesh(geometry,material,batteries.length);
     mesh.frustumCulled = false;
     scene.add(mesh);
     return mesh;
   });
-  const tracers = createTracers(scene,10);
-  const shots = Array.from({length:10},()=>({from:new THREE.Vector3(), to:new THREE.Vector3(), active:false}));
+  const tracers = createTracers(scene,16);
+  const shots = Array.from({length:16},()=>({from:new THREE.Vector3(), to:new THREE.Vector3(), active:false}));
   const blue = new THREE.Color(.02,.69,1), red = new THREE.Color(1,.14,.01);
   const p = new THREE.Vector3(), d = new THREE.Vector3(), q = new THREE.Quaternion();
   const unit = new THREE.Vector3(1,1,1), matrix = new THREE.Matrix4();
-  let cursor, salvo, nextShot, retaliation, nextReturn, target;
+  let cursor, salvo, nextShot, retaliation, nextReturn, target, nextSuppression;
   function armorPoint(out,part,leg) {
     // Front knees or the front plate below the neck, never a weapon or port.
     return (leg ? out.set(0,0,4) : out.set(9,58,23)).applyMatrix4(part.matrixWorld);
   }
   function track(base) {
     base.part = base.leg < 0 ? base.walker.chassis : base.walker.legs[base.leg].knee;
-    armorPoint(p,base.part,base.leg>=0);
+    if (base.troop?.alive) p.copy(base.troop.position);
+    else armorPoint(p,base.part,base.leg>=0);
     return q.setFromRotationMatrix(matrix.lookAt(p,base.position,up));
   }
   function drawMounts() {
@@ -140,10 +145,12 @@ function createDefense(scene, batteries, walkers, paint, lamps, effects) {
   function reset() {
     cursor = salvo = retaliation = 0;
     nextShot = .35; nextReturn = 2.5;
+    nextSuppression = 4;
     target = batteries[0];
     for (const [i,base] of batteries.entries()) {
       base.hits = 0; base.destroyed = false; base.burning = null;
       base.walker = walkers[i%walkers.length];
+      base.troop = i===2 ? infantry.troops[0] : null;
       base.leg = i%3===0 ? -1 : i%2 ? 1 : 3;
       base.aim.copy(track(base));
     }
@@ -156,20 +163,25 @@ function createDefense(scene, batteries, walkers, paint, lamps, effects) {
     gun.model.lookAt(target.position);
     gun.muzzle.getWorldPosition(gun.barrel);
   }
-  function launch(from,object,hostile,time,cue,leg=false) {
+  function launch(from,object,kind,time,cue,leg=false) {
     const shot = shots[cursor++%shots.length];
     shot.active = true;
     shot.from.copy(from);
-    shot.hostile = hostile;
+    shot.kind = kind;
     shot.object = object;
     shot.born = time;
     shot.leg = leg;
-    const end = hostile ? object.position : armorPoint(shot.to,object,leg);
-    shot.duration = Math.max(.22,from.distanceTo(end)/550);
+    const end = kind==="walker" ? armorPoint(shot.to,object,leg) : object.position;
+    shot.duration = Math.max(.22,from.distanceTo(end)/(kind==="rifle" ? 330 : 550));
     cue?.("artillery",from,.72);
+  }
+  function rifle(unit,time) {
+    p.set(.27,.32,3.6).multiplyScalar(TROOP_SCALE).applyAxisAngle(up,unit.yaw).add(unit.position);
+    launch(p,unit.base,"rifle",time);
   }
   function update(dt,time,ship,cue) {
     const active = walkers.filter(w=>w.fall<0);
+    if (active.length) infantry.fire(time,rifle);
     for (const base of batteries) {
       if (base.destroyed) continue;
       if (base.burning !== null) {
@@ -190,10 +202,16 @@ function createDefense(scene, batteries, walkers, paint, lamps, effects) {
         const base = batteries[salvo++%batteries.length];
         if (base.burning!==null) continue;
         const round = Math.floor((salvo-1)/batteries.length);
-        p.set((salvo+round)%2 ? 4 : -4,1,31).applyQuaternion(base.aim).add(base.position);
-        launch(p,base.part,false,time,cue,base.leg>=0);
+        p.set((salvo+round)%2 ? MUZZLE_X : -MUZZLE_X,MUZZLE_Y,MUZZLE_Z).applyQuaternion(base.aim).add(base.position);
+        if (base.troop?.alive) launch(p,base.troop,"troop",time,cue);
+        else launch(p,base.part,"walker",time,cue,base.leg>=0);
+        base.troop=null;
         base.leg = base.leg===3 ? -1 : base.leg+2;
         base.walker = active[(salvo+round)%active.length];
+        if (time>=nextSuppression) {
+          base.troop=infantry.troops.find(unit=>unit.alive && unit.walker===base.walker);
+          nextSuppression=time+4.8;
+        }
         break;
       }
       nextShot = time+.46;
@@ -203,7 +221,7 @@ function createDefense(scene, batteries, walkers, paint, lamps, effects) {
         const w = active[(retaliation+i)%active.length];
         const gun = w.guns.find(g=>g.model.visible && !g.charging && g.position.distanceToSquared(ship.position)>=445**2);
         if (!gun) continue;
-        launch(gun.barrel,target,true,time,cue);
+        launch(gun.barrel,target,"battery",time,cue);
         retaliation++;
         nextReturn = time+3.5;
         break;
@@ -211,17 +229,30 @@ function createDefense(scene, batteries, walkers, paint, lamps, effects) {
     }
     for (const shot of shots) {
       if (!shot.active) continue;
-      const {from,to,object,hostile} = shot;
-      if (hostile) to.copy(object.position);
-      else armorPoint(to,object,shot.leg);
+      const {from,to,object,kind} = shot;
+      const hostile=kind==="battery", small=kind==="rifle";
+      if (kind==="walker") armorPoint(to,object,shot.leg);
+      else {
+        to.copy(object.position);
+        if (small && object.destroyed) to.y-=10;
+      }
       const t = (time-shot.born)/shot.duration;
       d.subVectors(to,from).normalize();
       if (t<1) {
-        tracers.add(p.lerpVectors(from,to,t),q.setFromUnitVectors(up,d),hostile ? red : blue,2.4,33);
+        tracers.add(p.lerpVectors(from,to,t),q.setFromUnitVectors(up,d),hostile || small ? red : blue,
+          small ? 1 : 2.4,small ? 13 : 33);
         continue;
       }
       shot.active = false;
+      if (small) {
+        effects.pop(to,d.negate(),4,time,true);
+        continue;
+      }
       cue?.("artilleryImpact",to,.61);
+      if (kind==="troop") {
+        infantry.remove(object,time);
+        continue;
+      }
       effects.pop(to,d.negate(),hostile ? 15 : 12,time,true);
       if (hostile && ++object.hits===3) {
         object.burning = time;
@@ -235,58 +266,10 @@ function createDefense(scene, batteries, walkers, paint, lamps, effects) {
 }
 
 export function createHoth(scene, tuningRate = 1, fireMap = fireTexture()) {
-  const sky = buildLandscape(scene);
-  const armorSkin = plateFinish(armor("#a5b1bf", .35, .58, .04), 12, .65);
-  const steel = armor("#586577", .37, .57, .04);
-  const joints = armor("#273646", .48, .57, .03);
-  const bunkerSnow = armor("#c6d9ed", .02, .95, .04);
+  const { sky, ground } = buildLandscape(scene);
   const lamps = glow("#ffe3ae"), weakLight = glow("#89ffdb"), amber = glow("#ff8851");
-  const battlefield = makeCraftBatch();
-  const batteries = [[-210,70],[125,55],[-46,-56],[245,-110],[-317,-140],[34,-164]].map(([x, z], i) => {
-    const y = hothSnow(x, z);
-    battlefield.put(bunkerSnow, new THREE.CylinderGeometry(24, 66, 17, 8), [x, y + 1, z]);
-    battlefield.put(steel, new THREE.CylinderGeometry(16, 25, 9, 6), [x, y + 8, z]);
-    // Recessed drive and scorched bearings exposed when the mount blows off.
-    battlefield.put(joints,new THREE.CylinderGeometry(12,13,2,10),[x,y+13,z]);
-    for (const side of [-1,1]) {
-      battlefield.box(joints,[4,5,8],[x+side*6,y+14,z]);
-      battlefield.box(amber,[1,1,6],[x+side*6,y+16.6,z]);
-    }
-    battlefield.box(joints, [23, 12, 5], [x, y + 5, z + 26]);
-    battlefield.box(lamps, [14, 1.6, .4], [x, y + 9, z + 28.6]);
-    for (const side of [-1, 1]) {
-      battlefield.beam(armorSkin, [x + side * 18, y + 5, z + 19], [x + side * 15, y + 14, z + 21], 5);
-    }
-    if (i % 2 === 0) {
-      battlefield.beam(joints, [x + 18, y + 9, z + 2], [x + 18, y + 42, z + 2], 1.0);
-      battlefield.box(amber, [1.7, 1.7, 1.7], [x + 18, y + 42, z + 2]);
-    }
-    return { position:new THREE.Vector3(x,y+18,z), aim:new THREE.Quaternion(), hits:0 };
-  });
-  for (let i = 0; i < 25; i++) {
-    const x = (i - 12) * 20, z = -63 + 26 * Math.sin(i * .33), y = hothSnow(x, z);
-    battlefield.box(steel, [19, 7, 10], [x, y + 1, z]);
-    battlefield.box(bunkerSnow, [20, 2.6, 12], [x, y + 4.5, z]);
-    if (i % 3 === 0) battlefield.box(lamps, [7, 1, .3], [x, y + 2.3, z - 5.1]);
-  }
-  const shelterX = -127, shelterZ = -142, shelterY = hothSnow(shelterX, shelterZ);
-  battlefield.put(bunkerSnow, new THREE.CylinderGeometry(30, 72, 25, 8, 1), [shelterX, shelterY + 4, shelterZ]);
-  battlefield.box(armorSkin, [60, 18, 20], [shelterX, shelterY + 8, shelterZ + 31]);
-  battlefield.box(joints, [43, 14, 2], [shelterX, shelterY + 6, shelterZ + 41]);
-  battlefield.box(lamps, [20, 1.7, 2.2], [shelterX, shelterY + 13, shelterZ + 41]);
-  for (const side of [-1, 1]) {
-    battlefield.beam(steel, [shelterX + side * 36, shelterY, shelterZ + 47],
-      [shelterX + side * 24, shelterY + 18, shelterZ + 41], 5, 9);
-    battlefield.beam(joints, [shelterX + side * 17, shelterY + 15, shelterZ],
-      [shelterX + side * 17, shelterY + 53 + side * 8, shelterZ], 1.3);
-  }
-  for (let i = 0; i < 33; i++) {
-    const x = 332 * Math.sin(i * 2.399), z = -74 - i * 21;
-    const y = hothSnow(x, z);
-    battlefield.put(i % 4 === 0 ? steel : bunkerSnow, new THREE.DodecahedronGeometry(1), [x, y + .95, z], [.18, i, .2]);
-    if (i % 4 === 0) battlefield.put(bunkerSnow, new THREE.CylinderGeometry(3.8, 9.5, 2.5, 7), [x + 3, y + .85, z]);
-  }
-  scene.add(battlefield.compile());
+  const plates = paintedMetal();
+  const batteries = buildOutpost(scene,hothSnow,plates,lamps);
   const hit = new THREE.Vector3(), delta = new THREE.Vector3(), point = new THREE.Vector3();
   const foot = new THREE.Vector3();
   const subject = new THREE.Vector3();
@@ -298,7 +281,6 @@ export function createHoth(scene, tuningRate = 1, fireMap = fireTexture()) {
     fragmentShader: "varying vec2 xy; void main(){gl_FragColor=vec4(.18,.27,.38,.46*(1.-smoothstep(.19,1.,length(xy))));}"
   });
   let clock, phase, remaining, finale;
-  const plates = paintedMetal();
   const ivory = new THREE.Color("#dedbd4"), gray = new THREE.Color("#8491a0");
   const graphite = new THREE.Color("#3c4757"), red = new THREE.Color("#c34332");
   const axle = [0, 0, Math.PI / 2], barrel = [Math.PI / 2, 0, 0];
@@ -410,7 +392,8 @@ export function createHoth(scene, tuningRate = 1, fireMap = fireTexture()) {
   });
   const guns = walkers.flatMap((walker) => walker.guns);
   const eruptions = createEruptions(scene,fireMap);
-  const defense = createDefense(scene, batteries, walkers, plates, lamps, eruptions);
+  const infantry = createInfantry(scene,walkers,batteries,plates,ground,eruptions);
+  const defense = createDefense(scene, batteries, walkers, plates, lamps, eruptions, infantry);
 
   const jointMatrix = new THREE.Matrix4();
   function positionWalker(walker, age, cue) {
@@ -478,6 +461,7 @@ export function createHoth(scene, tuningRate = 1, fireMap = fireTexture()) {
       positionWalker(walker, 0);
     }
     eruptions.reset();
+    infantry.reset();
     defense.reset();
   }
 
@@ -563,6 +547,7 @@ export function createHoth(scene, tuningRate = 1, fireMap = fireTexture()) {
         gun.muzzle.visible = gun.charging > 0;
       }
     }
+    infantry.advance(clock);
     defense.update(dt,clock,ship,cue);
     eruptions.draw(clock);
   }
@@ -603,7 +588,9 @@ export function createHoth(scene, tuningRate = 1, fireMap = fireTexture()) {
   reset();
   return { name: "Hoth walkers", subject, guns, walkers, batteries, reset() { for (const walker of walkers) delete walker.impactAge; reset(); },
     choosePort, canApproach, hitPort, hitGun, update, distanceToHull, separateShip,
-    draw(camera) { sky.position.copy(camera.position); },
+    troops:infantry.troops,
+    hitTrooper(ray,limit) { return infantry.intercept(ray,limit,clock); },
+    draw(camera) { sky.position.copy(camera.position); infantry.draw(camera); },
     get phase() { return phase; }, get remaining() { return remaining; }
   };
 }
