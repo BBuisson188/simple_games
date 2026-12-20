@@ -2,16 +2,16 @@ import * as THREE from "three";
 import { armor, glow, loft, makeCraftBatch, plate } from "./craft-geometry.js";
 import { paintArmor, mapPanels, exhaustMap } from "./fighter-finish.js";
 
-export function createRebelFighter() {
+export function createRebelFighter(plates=paintArmor(), engines=exhaustMap()) {
   const b = makeCraftBatch();
   const ceramic = armor("#ded7c9", .32, .54, .04);
   const alloy = armor("#8995a5", .58, .36, .035);
   const dark = armor("#2d3341", .51, .46, .035);
   const red = armor("#cc4037", .28, .53, .04);
-  ceramic.map = red.map = alloy.map = paintArmor();
+  ceramic.map = red.map = alloy.map = plates;
   const glass = armor("#164572", .63, .16, .19);
   const hot = glow("#ffffff");
-  hot.map = exhaustMap();
+  hot.map = engines;
   const core = glow("#ffce84");
   const nav = glow("#8addff");
   const mounts = [];

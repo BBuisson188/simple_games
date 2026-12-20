@@ -2,7 +2,9 @@ import * as THREE from "three";
 import { createCarrierView } from "./carrier-view.js";
 import { createEruptions, splitArmor } from "./aftermath.js";
 import { armor, glow, loft, makeCraftBatch, plate } from "./craft-geometry.js";
-import { deltaWing } from "./jedi-view.js";
+import { createJediFighter, deltaWing } from "./jedi-view.js";
+import { createRebelFighter } from "./rebel-view.js";
+import { exhaustMap } from "./fighter-finish.js";
 import { createTracers } from "./combat-view.js";
 
 const SCREEN = `varying vec2 pixel; void main(){pixel=position.xy;gl_Position=vec4(position.xy,0.0,1.0);}`;
@@ -391,7 +393,7 @@ export function wingmanSkill(friendly, hostile) {
 
 // At squadron distances the individual panels are smaller than a pixel.
 // Preserve the two silhouettes, wing markings and engine locations instead.
-function distantWingmen(scene, rebel) {
+function distantFighter(rebel) {
   const b = makeCraftBatch();
   const hull = armor(rebel ? "#c7c5bb" : "#797d88", .28), dark = armor("#323a4b");
   const stripe = armor(rebel ? "#b84d44" : "#ffbb12"), core = glow("#ffd4b8");
@@ -420,9 +422,15 @@ function distantWingmen(scene, rebel) {
       b.beam(stripe, [s * 3.15, 0, 2.28], [s * 4.59, 0, 1.54], .29, .32);
     }
   }
+  return b;
+}
+
+function distantWingmen(scene, fighter) {
+  const b = distantFighter(fighter === "Rebel Fighter");
   return b.compile().children.map(({ geometry, material }) => {
     const mesh = new THREE.InstancedMesh(geometry, material, WINGMEN);
     mesh.name = "Distant wingmen";
+    mesh.userData.fighterName = fighter;
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     mesh.frustumCulled = false;
     scene.add(mesh);
@@ -447,27 +455,36 @@ export function createFleetBattle(scene, texture, playerFighter, fire = texture)
   const tracers = createTracers(scene, capacity);
   const shotPosition = new THREE.Vector3(), shotRotation = new THREE.Quaternion();
   const friendlyLight = new THREE.Color(.01,.58,1), hostileLight = new THREE.Color(1,.13,.04);
-  const distant = distantWingmen(scene, playerFighter.name === "Rebel Fighter");
+  // There is only one Falcon. Bind each escort to the same model family
+  // at both distances, and share textures across the mixed formation.
+  const models = [];
+  if (playerFighter.name === "The Falcon") {
+    const plates = playerFighter.getObjectByName("Falcon armor").material.map;
+    const engines = exhaustMap();
+    models.push(createRebelFighter(plates,engines),createJediFighter(plates,engines));
+  } else models.push(playerFighter);
+  const wings = models.map(model => ({ model, distant:distantWingmen(scene,model.name), count:0 }));
   const mates = Array.from({ length: WINGMEN }, (_, i) => {
     // Simulation uses ship.visible for alive/dead, independent of model detail.
     const ship = new THREE.Group();
-    const detail = playerFighter.clone();
+    const wing = wings[i % wings.length];
+    const detail = wing.model.clone();
     ship.add(detail);
     scene.add(ship);
-    return { ship, detail, i, timer: 0, down: -1, warn: -1 };
+    return { ship, detail, wing, i, timer: 0, down: -1, warn: -1 };
   });
   function drawWingmen(camera) {
-    let count = 0;
-    for (const { ship, detail } of mates) {
+    for (const wing of wings) wing.count=0;
+    for (const { ship, detail, wing } of mates) {
       if (!ship.visible) continue;
       const threshold = detail.visible ? 185 : 165;
       detail.visible = ship.position.distanceToSquared(camera.position) < threshold * threshold;
       if (detail.visible) continue;
       ship.updateMatrix();
-      for (const mesh of distant) mesh.setMatrixAt(count, ship.matrix);
-      count++;
+      for (const mesh of wing.distant) mesh.setMatrixAt(wing.count, ship.matrix);
+      wing.count++;
     }
-    for (const mesh of distant) {
+    for (const { distant, count } of wings) for (const mesh of distant) {
       mesh.visible = count > 0;
       mesh.count = count;
       if (count) mesh.instanceMatrix.needsUpdate = true;

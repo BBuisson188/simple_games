@@ -8,7 +8,7 @@ export function deltaWing(side) {
     [3.18, 2.36], [.08, 2.46]].map(([x, z]) => [side * x, z]), .24).rotateX(Math.PI / 2);
 }
 
-export function createJediFighter() {
+export function createJediFighter(plates=paintArmor(), engines=exhaustMap()) {
   const b = makeCraftBatch();
   const gold = armor("#ffbe19", .31, .39, .09);
   const steel = armor("#787e8a", .45, .56, .06);
@@ -19,8 +19,8 @@ export function createJediFighter() {
   const jade = armor("#448f43", .32, .27, .15);
   const lamps = glow("#ffe7a8");
   const exhaust = glow("#ffffff");
-  steel.map = gold.map = paintArmor();
-  exhaust.map = exhaustMap();
+  steel.map = gold.map = plates;
+  exhaust.map = engines;
   const uv = [];
 
   // Central keel, narrow sight channel and raised cockpit tub.

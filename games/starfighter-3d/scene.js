@@ -8,6 +8,7 @@ import { createCarrierView } from "./carrier-view.js";
 import { createFighterFleet } from "./fighter-view.js";
 import { createFighterJumps } from "./jump-view.js";
 import { createRebelFighter } from "./rebel-view.js";
+import { createFalcon, createFalconDrive } from "./falcon-view.js";
 import { createFleetBattle, createShipBreakup, createVerdantPlanet } from "./level-view.js";
 import { createTrench } from "./trench.js";
 import { createFighterWreck } from "./fighter-wreck.js";
@@ -301,6 +302,7 @@ export function disposeFlightMaterials(scene) {
 }
 
 export async function loadPlayerFighter(variant) {
+  if (variant === "falcon") return createFalcon();
   return variant === "rebel" ? createRebelFighter() : createJediFighter();
 }
 
@@ -357,6 +359,7 @@ export function createFlightScene(canvas, playerFighter, carrierVariant, tuningR
   const fire = fireTexture();
   const wreck = createFighterWreck(scene, ship, playerFighter, camera, fire);
   const battle = fleetBattle ? createFleetBattle(scene, texture, playerFighter, fire) : null;
+  const falconDrive = playerFighter.name === "The Falcon" ? createFalconDrive(playerFighter) : null;
   const drones = snowBattle ? [] : createFighterFleet(scene, texture,
     surfaceRun ? TRENCH_FIGHTER_POOL : fleetBattle ? FLEET_FIGHTER_POOL : FIGHTER_POOL, surfaceRun || fleetBattle ? 0 : 1);
   const drawFighterJumps = createFighterJumps(scene, drones.length);
@@ -376,7 +379,7 @@ export function createFlightScene(canvas, playerFighter, carrierVariant, tuningR
     socket.add(halo);
     rings.push({ halo, scale: socket.userData.glowScale ?? 1 });
   }
-  const drawCombat = createCombatView(scene, ship, fire);
+  const drawCombat = createCombatView(scene, ship, fire, Boolean(falconDrive));
   const sparkData = new Float32Array(5 * 24 * 3);
   const sparkColors = new Float32Array(sparkData.length);
   const sparkGeometry = new THREE.BufferGeometry();
@@ -421,6 +424,7 @@ export function createFlightScene(canvas, playerFighter, carrierVariant, tuningR
     }
     battle?.drawWingmen(camera);
     belt.draw(time, camera);
+    falconDrive?.(time, boosting);
     for (const { halo, scale } of rings) {
       halo.scale.setScalar(scale * (boosting ? 3.04 + Math.sin(time * 35) * 0.24 : 2.06));
       halo.material.opacity = boosting ? 1 : 0.74;

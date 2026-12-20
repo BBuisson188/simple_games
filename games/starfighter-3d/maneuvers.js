@@ -13,7 +13,8 @@ export function levelAttitude(heading, attitude) {
 
 export function createManeuver(fighter) {
   const loop = fighter === "rebel";
-  const duration = loop ? 1.12 : 0.58;
+  const reverse = fighter === "falcon";
+  const duration = reverse ? 1.36 : loop ? 1.12 : 0.58;
   const startRotation = new THREE.Quaternion();
   const level = new THREE.Quaternion();
   const axis = new THREE.Quaternion();
@@ -25,13 +26,22 @@ export function createManeuver(fighter) {
   let bank = 0;
 
   return {
-    name: loop ? "Half-loop" : "Snap Turn",
+    name: reverse ? "Reverse Spin" : loop ? "Half-loop" : "Snap Turn",
+    cue: reverse ? "reverseSpin" : loop ? "halfLoop" : "snap",
     loop,
     camera,
-    speed: loop ? 54 : 29,
+    speed: reverse ? 24 : loop ? 54 : 29,
+    // Brake on the original flight line during the roll. The nose rotates
+    // through the floor during an inverted backflip, but momentum should not.
+    velocity(out,rotation,speed) {
+      if (!reverse || elapsed>=duration) return out.copy(FORWARD).applyQuaternion(rotation).multiplyScalar(speed);
+      const drift=1-2*ease(THREE.MathUtils.clamp((elapsed-.26)/.98,0,1));
+      return out.copy(FORWARD).applyQuaternion(startRotation).multiplyScalar(speed*drift);
+    },
     get active() { return elapsed < duration; },
     get cooldown() { return cooldown; },
     get bank() { return bank; },
+    get pullback() { return reverse && elapsed<duration ? 4*Math.sin(Math.PI*elapsed/duration) : 0; },
     start(rotation, direction) {
       if (elapsed < duration || cooldown > 0) return false;
       side = direction < 0 ? -1 : 1;
@@ -52,7 +62,15 @@ export function createManeuver(fighter) {
       elapsed = Math.min(duration, elapsed + dt);
       const t = elapsed / duration;
       const swing = ease(t);
-      if (loop) {
+      if (reverse) {
+        const roll = ease(Math.min(1,elapsed/.55));
+        const flip = ease(Math.max(0,(elapsed-.55)/.81));
+        rotation.copy(startRotation).multiply(axis.setFromAxisAngle(FORWARD,side*Math.PI*roll));
+        rotation.multiply(axis.setFromAxisAngle(RIGHT,Math.PI*flip));
+        // Orbit the ship without rolling the player's horizon.
+        camera.copy(startRotation).multiply(axis.setFromAxisAngle(UP,-side*Math.PI*ease(Math.max(0,(t-.25)/.75))));
+        bank=0;
+      } else if (loop) {
         const pitch = Math.PI * swing;
         const roll = side * Math.PI * ease(THREE.MathUtils.clamp((t - .58) / .42, 0, 1));
         rotation.copy(startRotation).slerp(level, ease(Math.min(1, t / .24)));

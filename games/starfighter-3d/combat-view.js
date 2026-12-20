@@ -75,7 +75,7 @@ export function createTracers(scene, capacity) {
 
 // One short-lived front shell. A receding wave breaks into electrical arcs
 // on the last shield hit. No screen copy, refraction or extra light pass.
-function shieldShell(ship) {
+function shieldShell(ship, falcon) {
   const material = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, toneMapped: false,
     uniforms: { age: { value: 0 }, broken: { value: 0 } },
@@ -113,7 +113,9 @@ function shieldShell(ship) {
     if (!shell.visible) return;
     material.uniforms.age.value = age;
     material.uniforms.broken.value = Number(broken);
-    shell.scale.set(6.1, 2.74, 7.1).multiplyScalar(1 + age * (broken ? .19 : .06));
+    if (falcon) shell.scale.set(9.6, 4, 12.1);
+    else shell.scale.set(6.1, 2.74, 7.1);
+    shell.scale.multiplyScalar(1 + age * (broken ? .19 : .06));
   };
 }
 
@@ -154,11 +156,11 @@ export function fireTexture() {
   return map;
 }
 
-export function createCombatView(scene, ship, fire) {
+export function createCombatView(scene, ship, fire, falcon = false) {
   const shots = createTracers(scene, 34 + 12 + 1);
   const laser = new THREE.Color(.02,.7,1), plasma = new THREE.Color(1,.09,.025);
   const cannon = new THREE.Color(1,.38,.025), missile = new THREE.Color(.1,1,.62);
-  const shield = shieldShell(ship);
+  const shield = shieldShell(ship, falcon);
   const clouds = Array.from({ length: 5 }, () => {
     const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
       map: fire, transparent: true, depthWrite: false, toneMapped: false

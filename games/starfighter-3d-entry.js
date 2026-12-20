@@ -23,6 +23,7 @@ export function renderStarfighter3D() {
             <select class="sf3-button" data-sf3-fighter aria-labelledby="sf3-fighter-label">
               <option value="jedi">Jedi Fighter</option>
               <option value="rebel">Rebel Fighter</option>
+              <option value="falcon">The Falcon</option>
             </select>
           </label>
           <label class="sf3-difficulty">Difficulty
@@ -166,7 +167,8 @@ export function mountStarfighter3D(panel) {
   try {
     const saved = localStorage.getItem(difficultyKey);
     if (Object.hasOwn(descriptions, saved)) difficulty.value = saved;
-    if (localStorage.getItem(fighterKey) === "rebel") fighter.value = "rebel";
+    const savedShip = localStorage.getItem(fighterKey);
+    if ([...fighter.options].some(option => option.value === savedShip)) fighter.value = savedShip;
   } catch { /* Storage can be unavailable in private or embedded browsers. */ }
   function updateDifficulty() {
     find("difficulty-help").textContent = descriptions[difficulty.value];
@@ -174,6 +176,10 @@ export function mountStarfighter3D(panel) {
     if (leaderboard.open) void loadBoard();
   }
   function updateFighterHelp() {
+    if (fighter.value === "falcon") {
+      find("maneuver-help").textContent = "The Falcon · Slower cruise, double the Rebel’s boost speed. Reverse Spin: roll upside down, then flip backward to reverse course.";
+      return;
+    }
     find("maneuver-help").textContent = fighter.value === "rebel"
       ? "Rebel Fighter · Tighter turns and faster laser fire. Half-loop: climb and roll upright to reverse course."
       : "Jedi Fighter · Higher speed and stronger aim assist. Snap Turn: steer left or right to pivot 110°.";

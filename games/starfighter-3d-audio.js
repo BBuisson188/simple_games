@@ -31,6 +31,8 @@ const CUES = {
   servo: [tone("sawtooth", 76, 127, .28, .08), hiss("bandpass", 540, 1140, .28, .15)],
   step: [thud(115, 42, .39, .26), hiss("bandpass", 2100, 305, .28, .21), tone("triangle", 430, 158, .12, .12)],
   snap: [thud(169, 73, .24, .18), hiss("bandpass", 570, 2100, .35, .23)],
+  reverseSpin: [hiss("bandpass", 390, 1900, .55, .18), thud(155, 58, .32, .17, .5),
+    hiss("bandpass", 1800, 410, .75, .21, .55), tone("triangle", 65, 188, .59, .11, .65)],
   halfLoop: [hiss("bandpass", 460, 1730, .62, .19), tone("triangle", 100, 230, .58, .12),
     hiss("bandpass", 1680, 640, .37, .20, .57)],
   breakup: [thud(132, 38, .38, .23), hiss("lowpass", 2700, 305, .46, .28)],

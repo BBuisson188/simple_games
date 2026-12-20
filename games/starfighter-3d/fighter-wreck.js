@@ -21,7 +21,8 @@ function cutFighter(ship, fighter) {
     const positions = geometry.attributes.position;
     const normals = geometry.attributes.normal;
     const uv = geometry.attributes.uv;
-    const buckets = groups.map(() => ({ points: [], normals: [], uv: [] }));
+    const color = geometry.attributes.color;
+    const buckets = groups.map(() => ({ points: [], normals: [], uv: [], colors: [] }));
     const corners = Array.from({ length: 3 }, () => new THREE.Vector3());
     const indices = [0, 0, 0];
     for (let i = 0, count = geometry.index?.count ?? positions.count; i < count; i += 3) {
@@ -45,6 +46,7 @@ function cutFighter(ship, fighter) {
           bucket.normals.push(n.x, n.y, n.z);
         }
         if (uv) bucket.uv.push(uv.getX(index), uv.getY(index));
+        if (color) bucket.colors.push(color.getX(index), color.getY(index), color.getZ(index));
       });
     }
     for (const [i, bucket] of buckets.entries()) {
@@ -54,6 +56,7 @@ function cutFighter(ship, fighter) {
       if (bucket.normals.length) geometry.setAttribute("normal", new THREE.Float32BufferAttribute(bucket.normals, 3));
       else geometry.computeVertexNormals();
       if (bucket.uv.length) geometry.setAttribute("uv", new THREE.Float32BufferAttribute(bucket.uv, 2));
+      if (bucket.colors.length) geometry.setAttribute("color", new THREE.Float32BufferAttribute(bucket.colors, 3));
       groups[i].add(new THREE.Mesh(geometry, mesh.material));
     }
   });

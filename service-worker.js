@@ -1,4 +1,4 @@
-const VERSION = "v107";
+const VERSION = "v108";
 const scope = new URL(self.registration.scope);
 const packPrefix = `mini-games-offline:${scope.pathname}:`;
 const CACHE_NAME = packPrefix + VERSION;
@@ -42,7 +42,7 @@ const APP_ASSETS = [
   "./assets/menu/pine-ridge-run.jpg",
   ...[
     "flight.js", "scene.js", "controls.js", "maneuvers.js", "patrol.js", "carrier.js", "carrier-view.js", "craft-geometry.js",
-    "fighter-view.js", "jump-view.js", "rebel-view.js", "level-view.js", "aftermath.js", "fighter-wreck.js",
+    "fighter-view.js", "jump-view.js", "rebel-view.js", "falcon-view.js", "level-view.js", "aftermath.js", "fighter-wreck.js",
     "hoth.js", "hoth-base.js", "hoth-infantry.js", "trench.js",
     "fighter-finish.js", "jedi-view.js", "combat-view.js", "vendor/three.module.js", "vendor/three.core.js",
     "vendor/utils/BufferGeometryUtils.js"

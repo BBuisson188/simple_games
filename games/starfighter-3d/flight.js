@@ -22,11 +22,13 @@ const damp = THREE.MathUtils.damp;
 
 export const FLIGHT_PROFILES = {
   jedi: { cruise: 59, boost: 132, turn: 1, assist: 1.09, interval: .17 },
-  rebel: { cruise: 55, boost: 123, turn: 1.09, assist: 1, interval: .15 }
+  rebel: { cruise: 55, boost: 123, turn: 1.09, assist: 1, interval: .15 },
+  falcon: { cruise: 50, boost: 246, turn: 1, assist: 1, interval: .17 }
 };
 
 export async function startFlightTest(surface, isCurrent, immersive, difficulty, carrierVariant, fighterVariant, run, audio) {
   const profile = FLIGHT_PROFILES[fighterVariant] ?? FLIGHT_PROFILES.jedi;
+  const falcon = fighterVariant === "falcon";
   const canvas = surface.querySelector("canvas");
   const tuning = getDifficulty(difficulty);
   const playerFighter = await loadPlayerFighter(fighterVariant);
@@ -51,7 +53,8 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
   const aimCone = Math.cos(THREE.MathUtils.degToRad(tuning.aim * profile.assist));
   const lockCone = Math.cos(THREE.MathUtils.degToRad(tuning.lockAngle));
   const gunCone = Math.cos(THREE.MathUtils.degToRad(7 * profile.assist));
-  const sockets = ["Pulse_L", "Pulse_R"].map((name) => playerFighter.getObjectByName(name));
+  const sockets = (falcon ? ["Pulse_Top", "Pulse_Bottom"] : ["Pulse_L", "Pulse_R"])
+    .map((name) => playerFighter.getObjectByName(name));
   const find = (name) => surface.querySelector(`[data-sf3-${name}]`);
   const hud = Object.fromEntries(["shield", "stage", "kills", "contacts", "allies", "wingmen", "wing-skill", "range", "speed", "callout", "reticle", "target", "edge", "heading",
     "detail", "overlay", "resume", "reset", "next", "pause", "lock", "lock-status", "lock-meter", "torpedo",
@@ -221,7 +224,7 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
     shields = tuning.shields;
     repairedShield = false;
     lastDamage = "";
-    speed = 51;
+    speed = falcon ? profile.cruise : 51;
     boosting = escapeWarning = aboveDeck = false;
     bolts = [];
     hostileBolts = [];
@@ -265,13 +268,17 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
 
   function placeCamera(dt, snap = false) {
     const attitude = maneuver.active ? maneuver.camera : canonical;
-    cameraAnchor.set(0, 4.25, 19.5).applyQuaternion(attitude).add(ship.position);
+    cameraAnchor.set(0, falcon ? 8 : 4.25, falcon ? 26 + maneuver.pullback : 19.5).applyQuaternion(attitude).add(ship.position);
     if (snap) camera.position.copy(cameraAnchor);
-    else camera.position.lerp(cameraAnchor, 1 - Math.exp(-dt * 8.7));
+    else if (falcon) {
+      // Track translation separately: a 246 m/s boost would otherwise pull
+      // the chase camera nearly another ship length away from the engines.
+      camera.position.addScaledVector(playerVelocity,dt).lerp(cameraAnchor,1-Math.exp(-14*dt));
+    } else camera.position.lerp(cameraAnchor, 1 - Math.exp(-dt * 8.7));
     bankAxis.setFromAxisAngle(FORWARD, autoBank * 0.34);
     cameraUp.copy(UP).applyQuaternion(bankAxis).applyQuaternion(attitude);
     camera.up.copy(cameraUp);
-    lookAt.set(0, 1.8, -42).applyQuaternion(attitude).add(ship.position);
+    lookAt.set(0, falcon ? 3.1 : 1.8, -42).applyQuaternion(attitude).add(ship.position);
     camera.lookAt(lookAt);
     camera.fov = damp(camera.fov, boosting ? 69 : 61, 4.7, dt);
     camera.updateProjectionMatrix();
@@ -343,8 +350,8 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
           leadTime = heading.length() / BOLT_SPEED;
         }
         heading.normalize();
-      } else if (fighterVariant === "rebel") {
-        // Meet at the chase reticle instead of firing parallel from widely spaced wings.
+      } else if (fighterVariant === "rebel" || falcon) {
+        // Meet at the chase reticle rather than firing parallel from separate guns.
         heading.multiplyScalar(210).add(ship.position).sub(shotFrom).normalize();
       }
       bolts.push({
@@ -548,7 +555,7 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
     if (mode !== "flying" || introAge < 2 || levelAge < LEVEL_TIME) return;
     if (maneuver.loop && trench && ship.position.y > TRENCH_HEIGHT - 65) return;
     if (!maneuver.start(canonical, Math.abs(direction) > .12 ? direction : lastTurnSide)) return;
-    playCue(maneuver.loop ? "halfLoop" : "snap");
+    playCue(maneuver.cue);
     speed = Math.min(speed, maneuver.speed + 4);
     boosting = false;
     yaw = pitch = roll = autoBank = 0;
@@ -742,7 +749,8 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
     }
     boosting = boost && !turning && !escapeWarning && !aboveDeck;
     speed = damp(speed, turning ? maneuver.speed : boosting ? profile.boost : profile.cruise, boosting ? 2.7 : 3.2, dt);
-    playerVelocity.copy(FORWARD).applyQuaternion(canonical).multiplyScalar(speed);
+    if (turning) maneuver.velocity(playerVelocity,canonical,speed);
+    else playerVelocity.copy(FORWARD).applyQuaternion(canonical).multiplyScalar(speed);
     scratch.set(playerVelocity.x, 0, playerVelocity.z);
     if (scratch.lengthSq() > speed * speed * .025) lastHeading.copy(scratch).normalize();
     ship.position.addScaledVector(playerVelocity, dt);
@@ -895,7 +903,12 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
       }
     }
     if (mode === "flying" && introAge >= 2) stageScore.tick(elapsed);
-    update(Math.min(0.05, elapsed));
+    const dt = Math.min(.05,elapsed);
+    // Keep individual boost steps under the original ships' collision budget.
+    if (falcon && speed>120 && dt>.025 && mode==="flying") {
+      update(dt*.5);
+      update(dt*.5);
+    } else update(dt);
     audio?.listen(camera);
     audio?.flight({ boosting, speed, snowy: Boolean(hoth), flying: mode === "flying" && introAge >= 2 });
     updateHud();

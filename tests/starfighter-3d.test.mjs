@@ -18,7 +18,8 @@ const { FLIGHT_PROFILES } = await import("../games/starfighter-3d/flight.js");
 const { createEruptions } = await import("../games/starfighter-3d/aftermath.js");
 const { createManeuver, levelAttitude } = await import("../games/starfighter-3d/maneuvers.js");
 const { createHoth, hothSnow } = await import("../games/starfighter-3d/hoth.js");
-const { Ray, Scene, Matrix4 } = await import(three);
+const { Ray, Scene, Matrix4, Box3 } = await import(three);
+const { createFalconDrive } = await import("../games/starfighter-3d/falcon-view.js");
 const { createFleetBattle, createHyperspace, createShipBreakup, createVerdantPlanet, HYPER_EXIT, WINGMEN } = await import("../games/starfighter-3d/level-view.js");
 const { createCarrierView } = await import("../games/starfighter-3d/carrier-view.js");
 const { createCarrier } = await import("../games/starfighter-3d/carrier.js");
@@ -155,6 +156,33 @@ test("Rebel paint and engines fit the v99 mesh budget and preserve flight socket
       assert.ok(socket.position.distanceTo(new Vector3(x * side, y, z)) < 1e-6);
     }
   }
+});
+
+test("The Falcon has a 1.5x span, paired center cannons, double boost and a batched drive", async () => {
+  const ship=await loadPlayerFighter("falcon"), rebel=createRebelFighter();
+  assert.equal(ship.name,"The Falcon");
+  const span=model=>new Box3().setFromObject(model,true).getSize(new Vector3()).x;
+  assert.ok(Math.abs(span(ship)/span(rebel)-1.5)<.0001);
+  assert.equal(FLIGHT_PROFILES.falcon.boost,2*FLIGHT_PROFILES.rebel.boost);
+  assert.ok(FLIGHT_PROFILES.falcon.cruise<FLIGHT_PROFILES.rebel.cruise);
+  const top=ship.getObjectByName("Pulse_Top").position;
+  const bottom=ship.getObjectByName("Pulse_Bottom").position;
+  assert.ok(top.x===0 && bottom.x===0 && top.y>2 && top.y===-bottom.y && top.z===bottom.z && top.z<0);
+  const drive=createFalconDrive(ship);
+  const meshes=ship.children.filter(child=>child.isMesh);
+  let triangles=0;
+  for (const {geometry} of meshes) {
+    assert.ok(geometry.attributes.position.array.every(Number.isFinite));
+    triangles+=(geometry.index??geometry.attributes.position).count/3;
+  }
+  assert.ok(meshes.length<=6 && triangles<4100);
+  const streaks=ship.getObjectByName("Boost streaks"), field=ship.getObjectByName("Ion field");
+  drive(1,true);
+  assert.ok(streaks.visible && field.material.uniforms.boost.value===1);
+  drive(2,false);
+  assert.ok(!streaks.visible && field.material.uniforms.boost.value===0);
+  disposeFlightMaterials(ship);
+  disposeFlightMaterials(rebel);
 });
 
 test("full volleys share one batch and shield and fire effects clear on reset", () => {
@@ -330,6 +358,35 @@ test("wingman detail changes do not count as kills or duplicate ships", () => {
   assert.ok(check() > 0);
   camera.position.z = 500;
   assert.equal(check(), 0);
+});
+
+test("only the player flies The Falcon; both escort types persist across distance changes and restarts", async () => {
+  const scene=new Scene(), camera=new PerspectiveCamera();
+  const player=await loadPlayerFighter("falcon");
+  scene.add(player);
+  const fleet=createFleetBattle(scene,null,player);
+  const escorts=scene.getObjectsByProperty("name","Distant wingmen");
+  const composition=[["Rebel Fighter",4],["Jedi Fighter",3]];
+  const plates=player.getObjectByName("Falcon armor").material.map;
+  assert.equal(scene.getObjectsByProperty("name","The Falcon").length,1);
+  for (const [name,expected] of composition) {
+    const models=scene.getObjectsByProperty("name",name);
+    const batches=escorts.filter(mesh=>mesh.userData.fighterName===name);
+    assert.equal(models.length,expected);
+    assert.ok(batches.length>0);
+    assert.ok(models.every(model=>model.children.some(mesh=>mesh.material?.map===plates)));
+    fleet.reset();
+    for (const z of [900,-230,900]) {
+      camera.position.set(0,37,z);
+      fleet.drawWingmen(camera);
+      const nearby=models.filter(model=>model.visible).length;
+      if (z<0) assert.ok(nearby>0);
+      else assert.equal(nearby,0);
+      for (const mesh of batches) assert.equal(mesh.count+nearby,expected);
+      assert.equal(fleet.allies,7);
+    }
+  }
+  disposeFlightMaterials(scene);
 });
 
 test("instanced walker legs match their animated joints through a fall and restart", () => {
@@ -718,6 +775,35 @@ test("Rebel half-loop climbs, reverses heading, and finishes upright", () => {
   move.step(.56, attitude);
   assert(new Vector3(0, 0, -1).applyQuaternion(attitude).z > .999);
   assert(new Vector3(0, 1, 0).applyQuaternion(attitude).y > .999);
+});
+
+test("Reverse Spin rolls before pitching, keeps momentum out of the dive and reverses from any attitude", () => {
+  const nose=q=>new Vector3(0,0,-1).applyQuaternion(q);
+  const up=q=>new Vector3(0,1,0).applyQuaternion(q);
+  for (const side of [-1,1]) {
+    const move=createManeuver("falcon");
+    const start=new Quaternion().setFromAxisAngle(new Vector3(1,2,3).normalize(),side*.9);
+    const q=start.clone();
+    assert.equal(move.name,"Reverse Spin");
+    assert.ok(move.start(q,side));
+    move.step(.55,q);
+    assert.ok(up(q).dot(up(start))<-.9999);
+    assert.ok(nose(q).dot(nose(start))>.9999);
+    assert.ok(up(move.camera).dot(up(start))>.9999);
+    move.step(.405,q);
+    assert.ok(nose(q).dot(up(start))<-.9999);
+    assert.ok(Math.abs(move.velocity(new Vector3(),q,24).dot(up(start)))<1e-6);
+    move.step(.41,q);
+    assert.ok(!move.active);
+    assert.ok(nose(q).dot(nose(start))<-.9999);
+    assert.ok(up(q).dot(up(start))>.9999);
+    assert.ok(move.camera.angleTo(q)<1e-6);
+    assert.ok(!move.start(q,side));
+    move.step(6,q);
+    assert.ok(move.start(q,side));
+    move.reset();
+    assert.ok(!move.active && move.cooldown===0);
+  }
 });
 
 test("level assist preserves the horizontal heading while removing pitch and roll", () => {
