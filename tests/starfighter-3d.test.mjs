@@ -14,7 +14,7 @@ const { Object3D, PerspectiveCamera, Quaternion, Vector3 } = await import(three)
 const { createPatrol, getDifficulty, JUMP_AFTERGLOW, JUMP_SECONDS, TRENCH_FIGHTER_POOL } = await import("../games/starfighter-3d/patrol.js");
 const { createFighterJumps } = await import("../games/starfighter-3d/jump-view.js");
 const { createTrench, EXHAUST_Z, TRENCH_START_Z } = await import("../games/starfighter-3d/trench.js");
-const { FLIGHT_PROFILES } = await import("../games/starfighter-3d/flight.js");
+const { FLIGHT_PROFILES, createFlightFeedback } = await import("../games/starfighter-3d/flight.js");
 const { createEruptions } = await import("../games/starfighter-3d/aftermath.js");
 const { createManeuver, levelAttitude } = await import("../games/starfighter-3d/maneuvers.js");
 const { createHoth, hothSnow } = await import("../games/starfighter-3d/hoth.js");
@@ -179,10 +179,63 @@ test("The Falcon has a 1.5x span, paired center cannons, double boost and a batc
   const streaks=ship.getObjectByName("Boost streaks"), field=ship.getObjectByName("Ion field");
   drive(1,true);
   assert.ok(streaks.visible && field.material.uniforms.boost.value===1);
+  drive(1.5,.5,.32);
+  assert.equal(field.material.uniforms.boost.value,.16);
+  assert.equal(field.material.uniforms.power.value,.32);
   drive(2,false);
+  assert.equal(field.material.uniforms.power.value,1);
   assert.ok(!streaks.visible && field.material.uniforms.boost.value===0);
   disposeFlightMaterials(ship);
   disposeFlightMaterials(rebel);
+});
+
+test("boost ramps in and out; camera feedback settles and respects reduced motion", () => {
+  for (const hz of [20, 30, 60, 120]) {
+    const fx = createFlightFeedback();
+    fx.step(1/hz, .1, true, .2, false);
+    assert(fx.drive > 0 && fx.drive < 1 && fx.wake > 0);
+    assert(fx.fov > 61 && fx.fov < 69);
+    for (let i=1; i<2*hz; i++) fx.step(1/hz, i/hz, true, 1, false);
+    assert(Math.abs(fx.fov - 69) < .01 && fx.drive > .99);
+    assert.equal(Math.abs(fx.pitch) + Math.abs(fx.roll), 0);
+    fx.step(1/hz, 2, false, 1, false);
+    assert(fx.drive > 0 && fx.drive < 1 && fx.wake > 0);
+    for (let i=1; i<2*hz; i++) fx.step(1/hz, 2+i/hz, false, 0, false);
+    assert(Math.abs(fx.fov - 61) < .01 && !fx.drive && !fx.wake);
+  }
+  const reduced = createFlightFeedback(true);
+  reduced.impact(1);
+  reduced.pass(9, 1);
+  reduced.step(.04, 1, true, .5, false);
+  assert(!reduced.roll && !reduced.pitch && !reduced.wake && reduced.drive > 0);
+});
+
+test("close passes are directional, damped during lock and cannot stack; kills take priority", () => {
+  function pass(side, aiming, distance = 12) {
+    const fx = createFlightFeedback();
+    fx.pass(distance, side);
+    fx.step(.1, .1, false, 0, aiming);
+    fx.pass(distance, -side);
+    fx.step(.1, .2, false, 0, aiming);
+    return fx;
+  }
+  const fx = pass(1, false);
+  assert(fx.roll > 0 && fx.roll < .04);
+  assert.equal(pass(-1, false).roll, -fx.roll);
+  assert.equal(pass(1, true).roll, fx.roll / 4);
+  assert.equal(pass(1, false, 48).roll, 0);
+  fx.hit(false);
+  assert.equal(fx.confirm, "hit");
+  fx.hit(true);
+  fx.hit(false);
+  assert.equal(fx.confirm, "kill");
+  fx.step(.3, .5, false, 0, false);
+  assert(!fx.confirm && !fx.roll);
+  fx.impact(5);
+  fx.step(.02, .52, false, 0, false);
+  assert(Math.abs(fx.pitch) > 0 && Math.abs(fx.pitch) < .01);
+  fx.reset();
+  assert(!fx.pitch && !fx.roll && fx.fov === 61);
 });
 
 test("full volleys share one batch and shield and fire effects clear on reset", () => {
@@ -199,6 +252,13 @@ test("full volleys share one batch and shield and fire effects clear on reset", 
   const clouds = scene.children.filter(child => child.isSprite);
   assert.equal(clouds.filter(child => child.visible).length, 1);
   assert.ok(clouds.every(child => child.material.map === fire));
+  const camera = new PerspectiveCamera(61, 4/3);
+  draw(1.1, Array(34).fill(bolt), Array(12).fill(bolt), bolt, [], .91, true, camera, 1);
+  assert.equal(pool.count, 47 + 16 + 5);
+  assert.equal(scene.getObjectsByProperty("name","Energy bolts").length, 1);
+  assert(pool.instanceMatrix.array.every(Number.isFinite));
+  draw(1.2, [], [], null, [], .47, true, camera, 0);
+  assert.equal(pool.count, 5);
   draw(2, [], [], null, [], 1, true);
   assert.equal(ripple.material.uniforms.broken.value, 1);
   draw(3, [], [], null, [], 0, false);

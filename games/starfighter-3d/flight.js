@@ -26,6 +26,58 @@ export const FLIGHT_PROFILES = {
   falcon: { cruise: 50, boost: 246, turn: 1, assist: 1, interval: .17 }
 };
 
+// Presentation only: never feed these offsets back into steering or weapon aim.
+export function createFlightFeedback(reducedMotion = false) {
+  let shock, passAge, passStrength, boostAge, wasBoosting, confirmTime;
+  const feedback = {
+    reset() {
+      shock = passStrength = confirmTime = 0;
+      passAge = boostAge = 1;
+      wasBoosting = false;
+      feedback.roll = feedback.pitch = feedback.drive = feedback.wake = 0;
+      feedback.fov = 61;
+      feedback.confirm = "";
+    },
+    impact(strength) {
+      shock = Math.max(shock, Math.min(1, strength));
+    },
+    pass(distance, side) {
+      if (distance >= 38 || passAge < .58) return;
+      passAge = 0;
+      passStrength = (side < 0 ? -1 : 1) * (1 - distance / 38);
+    },
+    hit(destroyed) {
+      if (!destroyed && feedback.confirm === "kill") return;
+      feedback.confirm = destroyed ? "kill" : "hit";
+      confirmTime = destroyed ? .25 : .13;
+    },
+    step(dt, time, boosting, speedRatio, aiming) {
+      confirmTime -= dt;
+      if (confirmTime <= 0) feedback.confirm = "";
+      if (boosting !== wasBoosting) boostAge = 0;
+      wasBoosting = boosting;
+      boostAge += dt;
+      passAge += dt;
+      shock = shock < .01 ? 0 : shock * Math.exp(-8 * dt);
+      const power = THREE.MathUtils.clamp(speedRatio, 0, 1);
+      feedback.drive = damp(feedback.drive, boosting ? 1 : 0, boosting ? 14 : 7, dt);
+      if (feedback.drive < .01) feedback.drive = 0;
+      const surge = Math.max(0, 1 - boostAge / .46) ** 2;
+      const push = boosting ? surge : -surge * power * .36;
+      const motion = reducedMotion ? 0 : aiming ? .25 : 1;
+      // Peak as the passing fighter crosses the cockpit, then settle back to level.
+      const roll = passAge < .45 ? Math.sin(passAge * Math.PI / .45) * passStrength : 0;
+      const shake = Math.max(shock, Math.abs(push) * .38);
+      feedback.roll = motion * (.041 * roll + (shake ? .012 * shake * Math.sin(58 * time) : 0));
+      feedback.pitch = shake ? motion * .009 * shake * Math.sin(81 * time) : 0;
+      feedback.wake = motion * feedback.drive * (.28 + .34 * power + surge);
+      feedback.fov = damp(feedback.fov, 61 + (boosting ? 8 : 0) + motion * push * 6, 5.8, dt);
+    }
+  };
+  feedback.reset();
+  return feedback;
+}
+
 export async function startFlightTest(surface, isCurrent, immersive, difficulty, carrierVariant, fighterVariant, run, audio) {
   const profile = FLIGHT_PROFILES[fighterVariant] ?? FLIGHT_PROFILES.jedi;
   const falcon = fighterVariant === "falcon";
@@ -65,6 +117,7 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
   const options = { signal: events.signal };
   const controls = createFlightControls(surface, events.signal, togglePause, launchTorpedo, startManeuver, startLevel);
   const maneuver = createManeuver(fighterVariant);
+  const feedback = createFlightFeedback(window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   const levelFrom = new THREE.Quaternion();
   const levelTo = new THREE.Quaternion();
   const lastHeading = FORWARD.clone();
@@ -242,6 +295,7 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
     canonical.identity();
     graphics.moveRocks?.(0);
     maneuver.reset();
+    feedback.reset();
     lastHeading.copy(FORWARD);
     lastTurnSide = 1;
     levelAge = LEVEL_TIME;
@@ -285,7 +339,9 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
     camera.up.copy(cameraUp);
     lookAt.set(0, falcon ? 3.1 : 1.8, -42).applyQuaternion(attitude).add(ship.position);
     camera.lookAt(lookAt);
-    camera.fov = damp(camera.fov, boosting ? 69 : 61, 4.7, dt);
+    if (feedback.roll) camera.rotateZ(feedback.roll);
+    if (feedback.pitch) camera.rotateX(feedback.pitch);
+    camera.fov = feedback.fov;
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
     audio?.listen(camera);
@@ -380,6 +436,10 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
   }
 
   function showBurst(position, speedLimit) {
+    if (mode === "flying" && speedLimit >= 36) {
+      const proximity = 1 - ship.position.distanceTo(position) / 155;
+      if (proximity > 0) feedback.impact(proximity * speedLimit / 70);
+    }
     const velocity = Array.from({ length: 24 }, (_, index) => {
       const angle = index * 2.399963;
       const y = 1 - 2 * (index + 0.5) / 24;
@@ -417,6 +477,7 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
         const seconds = -scratch.dot(relativeVelocity) / rate2;
         if (seconds >= 0 && seconds <= .19 && scratch.addScaledVector(relativeVelocity, seconds).lengthSq() < 52 ** 2) {
           closePasses.add(enemy);
+          feedback.pass(scratch.length(), scratch.dot(aimRelative.copy(RIGHT).applyQuaternion(canonical)));
           playCue("flyby", enemy.position);
         }
       }
@@ -477,6 +538,7 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
           blocked = true;
         } else if (victim) {
           const destroyed = victim.kind === "gun" ? carrier.hitGun(victim) : patrol.hit(victim);
+          feedback.hit(destroyed);
           if (destroyed) stageScore.kill(victim.kind);
           playCue(destroyed ? (victim.kind === "gun" ? "turret" : "fighterDown") : "armor", victim.position);
           showBurst(victim.position, destroyed ? 46 : 12);
@@ -651,6 +713,7 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
       return;
     }
     shields--;
+    feedback.impact(shields ? .7 : 1);
     playCue(impact ? "scrape" : shields ? "shield" : "shieldDown");
     if (impact && !shields) playCue("shieldDown");
     lastDamage = shields ? label : "Shields down · Hull exposed";
@@ -812,6 +875,7 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
     if (mode === "wreck") return;
     for (const burst of bursts) burst.age += dt;
     bursts = bursts.filter(({ age }) => age < .75);
+    feedback.step(dt, time, boosting, (speed - profile.cruise) / (profile.boost - profile.cruise), lockProgress > 0);
     placeCamera(dt);
   }
 
@@ -886,6 +950,7 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
     const reticle = scratch.copy(FORWARD).applyQuaternion(canonical).multiplyScalar(210).add(ship.position).project(camera);
     positionMarker(hud.reticle, THREE.MathUtils.clamp(reticle.x, -0.88, 0.88), THREE.MathUtils.clamp(reticle.y, -0.8, 0.8));
     hud.reticle.classList.toggle("is-aligned", lockProgress === 1 || (aligned && Boolean(target?.model.visible)));
+    if (hud.reticle.dataset.confirm !== feedback.confirm) hud.reticle.dataset.confirm = feedback.confirm;
     hud.target.classList.toggle("is-port", target?.kind === "port" || target?.kind === "guide");
     hud.edge.classList.toggle("is-port", target?.kind === "port" || target?.kind === "guide");
     if (ending || jumping || !target?.model.visible) {
@@ -911,8 +976,9 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
   }
 
   function paint() {
-    graphics.paint(time, boosting, bolts, hostileBolts, torpedo, patrol.enemies, bursts, introAge,
-      mode === "flying" || mode === "paused" ? safeTime : 0, !shields);
+    const piloting = mode === "flying" || mode === "paused";
+    graphics.paint(time, piloting ? feedback.drive : 0, bolts, hostileBolts, torpedo, patrol.enemies, bursts, introAge,
+      piloting ? safeTime : 0, !shields, piloting ? feedback.wake : 0);
   }
 
   function loop(stamp) {

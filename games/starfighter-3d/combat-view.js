@@ -9,7 +9,7 @@ export function createTracers(scene, capacity) {
     vertexShader: `
       varying vec2 vUv;
       varying vec2 pixel;
-      varying vec3 tint;
+      varying vec4 tint;
       varying float missile;
       void main() {
         vUv = uv;
@@ -26,13 +26,13 @@ export function createTracers(scene, capacity) {
         vec3 pos = center + axis * (uv.y - back);
         pos.xy += width * (across * (uv.x * 2. - 1.) + along * end);
         pixel = vec2(uv.x * 2. - 1., (uv.y - back) * len / width + end);
-        tint = instanceColor;
+        tint = vec4(instanceColor, length(instanceMatrix[2].xyz));
         gl_Position = projectionMatrix * vec4(pos,1.);
       }`,
     fragmentShader: `
       varying vec2 vUv;
       varying vec2 pixel;
-      varying vec3 tint;
+      varying vec4 tint;
       varying float missile;
       uniform float clock;
       void main() {
@@ -43,8 +43,8 @@ export function createTracers(scene, capacity) {
         float glow = pow(max(0.,1.-radius),3.);
         float head = missile * tip * (.92+.08*sin(clock*48.));
         float light = max(inner * fade,head);
-        vec3 color = mix(tint,vec3(1.),min(1.,light*.93));
-        gl_FragColor = vec4(color, min(1.,light + glow * fade * 1.35 + head));
+        vec3 color = mix(tint.rgb,vec3(1.),min(1.,light*.93));
+        gl_FragColor = vec4(color, tint.a * min(1.,light + glow * fade * 1.35 + head));
       }`
   });
   const mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(), material, capacity);
@@ -58,9 +58,10 @@ export function createTracers(scene, capacity) {
   const matrix = new THREE.Matrix4(), scale = new THREE.Vector3();
   let count = 0;
   return {
-    add(position, orientation, color, width, length) {
+    add(position, orientation, color, width, length, opacity = 1) {
       if (count >= capacity) return;
-      mesh.setMatrixAt(count, matrix.compose(position, orientation, scale.set(width, length, 1)));
+      // The strip is flat; its unused depth scale carries the per-instance fade.
+      mesh.setMatrixAt(count, matrix.compose(position, orientation, scale.set(width, length, opacity)));
       mesh.setColorAt(count++, color);
     },
     flush(time) {
@@ -156,8 +157,52 @@ export function fireTexture() {
   return map;
 }
 
+// Reuse the bolt batch for the rush past the canopy and two short arcs
+// from a failing drive. No extra mesh, texture, light or particle simulation.
+const LANES = 16, ARCS = 10;
+function createFlightEffects(shots, ship, falcon) {
+  const point = new THREE.Vector3(), axis = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+  const along = new THREE.Quaternion();
+  const ice = new THREE.Color(.28, .68, 1), hot = new THREE.Color(1, .43, .08);
+  const exhaust = ship.getObjectByName("Thruster_R")?.position;
+  const x = falcon ? 3.6 : Math.abs(exhaust?.x ?? 1.6);
+  const z = falcon ? 6.8 : exhaust?.z ?? 3;
+  const lanes = Array.from({length: LANES}, (_, i) => {
+    const angle = (i + .32) * Math.PI * 2 / LANES;
+    return { x: Math.cos(angle), y: Math.sin(angle), rate: 1.35 + (i * .413 % 1) };
+  });
+  return (camera, time, wake, damageAge) => {
+    if (wake > .025 && camera) {
+      const halfHeight = 1 / camera.projectionMatrix.elements[5];
+      axis.set(0, 0, 1).applyQuaternion(camera.quaternion);
+      along.setFromUnitVectors(up, axis);
+      for (let i = 0; i < LANES; i++) {
+        const lane = lanes[i], t = (time * lane.rate + i * .618) % 1;
+        const depth = 32 - 18 * t;
+        // Constant lateral distance gives outward motion without crossing the reticle.
+        const span = halfHeight * (18 + (i % 4) * 1.4);
+        point.set(lane.x * span * camera.aspect, lane.y * span, -depth)
+          .applyQuaternion(camera.quaternion).add(camera.position);
+        shots.add(point, along, ice, .095, 2 + wake * 4, wake * t * (1 - t) * 1.65);
+      }
+    }
+    if (damageAge < 0 || damageAge > 1.1) return;
+    for (let i = 0; i < ARCS; i++) {
+      const side = i % 2 ? -1 : 1;
+      const t = (damageAge - (side > 0 ? .17 : .59) - (i % 5) * .032) / .37;
+      if (t < 0 || t >= 1) continue;
+      axis.set(side * (.15 + (i * .42 % 1)), .82 - (i * .69 % 1) - t * .39, 1.4);
+      point.set(side * x, .18, z).addScaledVector(axis, t * 3.3)
+        .applyQuaternion(ship.quaternion).add(ship.position);
+      along.setFromUnitVectors(up, axis.normalize().applyQuaternion(ship.quaternion));
+      shots.add(point, along, i % 3 ? ice : hot, .115, .73 - .5 * t, 1 - t * t);
+    }
+  };
+}
+
 export function createCombatView(scene, ship, fire, falcon = false) {
-  const shots = createTracers(scene, 34 + 12 + 1);
+  const shots = createTracers(scene, 34 + 12 + 1 + LANES + ARCS);
+  const effects = createFlightEffects(shots, ship, falcon);
   const laser = new THREE.Color(.02,.7,1), plasma = new THREE.Color(1,.09,.025);
   const cannon = new THREE.Color(1,.38,.025), missile = new THREE.Color(.1,1,.62);
   const shield = shieldShell(ship, falcon);
@@ -169,13 +214,14 @@ export function createCombatView(scene, ship, fire, falcon = false) {
     scene.add(sprite);
     return sprite;
   });
-  return (time, bolts, hostile, torpedo, bursts, remaining, broken) => {
+  return (time, bolts, hostile, torpedo, bursts, remaining, broken, camera, wake = 0) => {
     for (const bolt of bolts) shots.add(bolt.position, bolt.orientation, laser, .92, 8);
     for (const bolt of hostile) {
       const heavy = bolt.enemy?.heavy || bolt.enemy?.kind === "gun";
       shots.add(bolt.position, bolt.orientation, heavy ? cannon : plasma, heavy ? 2.32 : 1.43, heavy ? 15 : 10);
     }
     if (torpedo) shots.add(torpedo.position, torpedo.orientation, missile, 3.1, 18);
+    effects(camera, time, wake, broken && remaining > 0 ? 1.25 - remaining : -1);
     shots.flush(time);
     shield(remaining, broken);
     for (let i = 0; i < clouds.length; i++) {

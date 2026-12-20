@@ -408,7 +408,7 @@ export function createFlightScene(canvas, playerFighter, carrierVariant, tuningR
     camera.updateProjectionMatrix();
   }
 
-  function paint(time, boosting, bolts, hostileBolts, torpedo, enemies, bursts, introAge = 2, shieldTime = 0, exposed = false) {
+  function paint(time, drive, bolts, hostileBolts, torpedo, enemies, bursts, introAge = 2, shieldTime = 0, exposed = false, wake = 0) {
     sky?.position.copy(camera.position);
     orbit?.draw(time, camera);
     trench?.draw(camera);
@@ -424,12 +424,16 @@ export function createFlightScene(canvas, playerFighter, carrierVariant, tuningR
     }
     battle?.drawWingmen(camera);
     belt.draw(time, camera);
-    falconDrive?.(time, boosting);
+    const damageAge = 1.25 - shieldTime;
+    const sputter = exposed && ((damageAge > .17 && damageAge < .29) || (damageAge > .59 && damageAge < .74));
+    const output = sputter ? .32 : 1;
+    falconDrive?.(time, drive, output);
+    const haloSize = drive ? 2.06 + drive * (.98 + Math.sin(time * 35) * .24) : 2.06;
     for (const { halo, scale } of rings) {
-      halo.scale.setScalar(scale * (boosting ? 3.04 + Math.sin(time * 35) * 0.24 : 2.06));
-      halo.material.opacity = boosting ? 1 : 0.74;
+      halo.scale.setScalar(scale * haloSize);
+      halo.material.opacity = (.74 + drive * .26) * output;
     }
-    drawCombat(time, bolts, hostileBolts, torpedo, bursts, shieldTime, exposed);
+    drawCombat(time, bolts, hostileBolts, torpedo, bursts, shieldTime, exposed, camera, wake);
     drawFighterJumps(camera, enemies);
     for (const enemy of enemies) {
       const { charge } = enemy.model.userData;

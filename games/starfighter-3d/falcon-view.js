@@ -130,14 +130,14 @@ export function createFalcon() {
 // Add these only to the pilot, after the wingmen and wreck are built.
 // Both ribbons follow the actual curve of the engine, without a bloom pass.
 export function createFalconDrive(fighter) {
-  const uniforms={boost:{value:0},clock:{value:0}};
+  const uniforms={boost:{value:0},clock:{value:0},power:{value:1}};
   const settings={uniforms, transparent:true, depthWrite:false, blending:THREE.AdditiveBlending,
     toneMapped:false, side:THREE.DoubleSide, forceSinglePass:true};
   const wash=new THREE.Mesh(engineBand(RADIUS+.11,3.8,32),new THREE.ShaderMaterial({
     ...settings,
     vertexShader:`varying vec2 v;
       void main(){v=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-    fragmentShader:`varying vec2 v; uniform float boost;
+    fragmentShader:`varying vec2 v; uniform float boost; uniform float power;
       void main(){
         float y=abs(2.*v.y-1.);
         float edge=smoothstep(0.,.055,min(v.x,1.-v.x));
@@ -145,7 +145,7 @@ export function createFalconDrive(fighter) {
         float core=1.-smoothstep(.04,.21,y);
         vec3 c=vec3(.08,.46,1.)*haze*(.57+boost*1.9);
         c+=vec3(.79,1.,1.)*core*(.34+boost);
-        gl_FragColor=vec4(c,edge);
+        gl_FragColor=vec4(c,edge*power);
       }`
   }));
   const trails=new THREE.Mesh(new THREE.PlaneGeometry(1,1,48,1),new THREE.ShaderMaterial({
@@ -173,9 +173,10 @@ export function createFalconDrive(fighter) {
   trails.name="Boost streaks";
   trails.visible=trails.frustumCulled=false;
   fighter.add(wash,trails);
-  return (time,boosting)=>{
+  return (time,drive,output=1)=>{
     uniforms.clock.value=time;
-    uniforms.boost.value=boosting ? 1 : 0;
-    trails.visible=boosting;
+    uniforms.power.value=output;
+    uniforms.boost.value=Number(drive)*output;
+    trails.visible=drive>.03;
   };
 }
