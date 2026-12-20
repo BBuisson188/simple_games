@@ -14,7 +14,7 @@ const { Object3D, PerspectiveCamera, Quaternion, Vector3 } = await import(three)
 const { createPatrol, getDifficulty, JUMP_AFTERGLOW, JUMP_SECONDS, TRENCH_FIGHTER_POOL } = await import("../games/starfighter-3d/patrol.js");
 const { createFighterJumps } = await import("../games/starfighter-3d/jump-view.js");
 const { createTrench, EXHAUST_Z, TRENCH_START_Z } = await import("../games/starfighter-3d/trench.js");
-const { FLIGHT_PROFILES, createFlightFeedback } = await import("../games/starfighter-3d/flight.js");
+const { FLIGHT_PROFILES, MISSIONS, createFlightFeedback } = await import("../games/starfighter-3d/flight.js");
 const { createEruptions } = await import("../games/starfighter-3d/aftermath.js");
 const { createManeuver, levelAttitude } = await import("../games/starfighter-3d/maneuvers.js");
 const { createHoth, hothSnow } = await import("../games/starfighter-3d/hoth.js");
@@ -27,6 +27,46 @@ const { createCombatView, fireTexture } = await import("../games/starfighter-3d/
 const { createRebelFighter } = await import("../games/starfighter-3d/rebel-view.js");
 const { loadPlayerFighter, disposeFlightMaterials, createRocks } = await import("../games/starfighter-3d/scene.js");
 const { createFighterFleet } = await import("../games/starfighter-3d/fighter-view.js");
+
+test("hangar briefings match the player models, special moves and campaign order", () => {
+  assert.deepEqual(MISSIONS.map(m => m.id), ["ironwake", "longbow", "hoth", "trench"]);
+  for (const [id, profile] of Object.entries(FLIGHT_PROFILES)) {
+    const model = loadPlayerFighter(id);
+    assert.equal(model.name, profile.name);
+    assert.equal(createManeuver(id).name, profile.move);
+    disposeFlightMaterials(model);
+  }
+});
+
+test("campaign recap keeps only the accepted attempt at each stage", () => {
+  const run = createRun("standard", true);
+  const first = createStageScore(run, 1, 8);
+  first.tick(53);
+  first.kill("fighter");
+  const kept = first.finish(true);
+  const second = createStageScore(run, 2, 15);
+  second.tick(27);
+  second.hit();
+  second.finish(false);
+  assert.equal(second.restart(), true);
+  assert.deepEqual(run.results, [kept]);
+  second.tick(44);
+  const retry = second.finish(true);
+  assert.deepEqual(run.results, [kept, retry]);
+  assert.equal(retry.hits, 0);
+  assert.equal(run.results.reduce((time, result) => time + result.elapsed, 0), 97);
+});
+
+test("practice stays unranked even from stage one and supports standalone trench results", () => {
+  for (const level of [1, 4]) {
+    const run = createRun("rookie", false);
+    const attempt = createStageScore(run, level, 8);
+    attempt.tick(37);
+    attempt.finish(true);
+    assert.equal(run.results.reduce((time, result) => time + result.elapsed, 0), 37);
+    assert.equal(saveRunScore(run, "Pilot"), null);
+  }
+});
 
 test("enemy variants share painted meshes and keep the mobile rendering budget", () => {
   for (const variant of [0, 1]) {

@@ -60,7 +60,7 @@ export function refreshScores(difficulty) {
 }
 
 export function createRun(difficulty, ranked) {
-  return { difficulty, ranked, score: 0, stages: [], finished: false, hasResult: false, saved: false };
+  return { difficulty, ranked, score: 0, stages: [], results: [], finished: false, hasResult: false, saved: false };
 }
 
 export function createStageScore(run, stage, fighterQuota, finalStage = stage === 4) {
@@ -92,6 +92,7 @@ export function createStageScore(run, stage, fighterQuota, finalStage = stage ==
       if (result) return result;
       result = breakdown(cleared);
       run.stages[stage - 1] = result.subtotal;
+      run.results[stage - 1] = result;
       run.score = startingScore + result.subtotal;
       run.finished = !cleared || finalStage;
       run.hasResult = true;
@@ -101,6 +102,7 @@ export function createStageScore(run, stage, fighterQuota, finalStage = stage ==
       if (run.saved) return false;
       run.score = startingScore;
       run.stages.length = stage - 1;
+      run.results.length = stage - 1;
       run.finished = run.hasResult = false;
       result = undefined;
       seconds = fighters = turrets = objectives = volleys = hits = 0;

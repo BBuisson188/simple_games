@@ -301,7 +301,7 @@ export function disposeFlightMaterials(scene) {
   }
 }
 
-export async function loadPlayerFighter(variant) {
+export function loadPlayerFighter(variant) {
   if (variant === "falcon") return createFalcon();
   return variant === "rebel" ? createRebelFighter() : createJediFighter();
 }

@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { createStageScore } from "../starfighter-3d-scores.js";
+import { FLIGHT_PROFILES, MISSIONS } from "./briefing.js";
 import { createFlightControls } from "./controls.js";
 import { createManeuver, levelAttitude } from "./maneuvers.js";
 import { HOTH_CENTER_Z, HOTH_REACH } from "./hoth.js";
@@ -11,6 +12,9 @@ import { createFlyaway } from "./aftermath.js";
 import { HYPER_EXIT } from "./level-view.js";
 import { EXHAUST_OPEN_DISTANCE, EXHAUST_RANGE, EXHAUST_Z, TRENCH_AXIAL_RADIUS, TRENCH_CENTER_Z, TRENCH_HALF, TRENCH_HEIGHT, TRENCH_START_Z, exhaustLockAngle } from "./trench.js";
 
+export { FLIGHT_PROFILES, MISSIONS };
+export { createHangar } from "./hangar.js";
+
 const FORWARD = new THREE.Vector3(0, 0, -1);
 const UP = new THREE.Vector3(0, 1, 0);
 const RIGHT = new THREE.Vector3(1, 0, 0);
@@ -19,12 +23,6 @@ const BOLT_SPEED = 344;
 const HOSTILE_SPEED = 220;
 const TORPEDO_SPEED = 287;
 const damp = THREE.MathUtils.damp;
-
-export const FLIGHT_PROFILES = {
-  jedi: { cruise: 59, boost: 132, turn: 1, assist: 1.09, interval: .17 },
-  rebel: { cruise: 55, boost: 123, turn: 1.09, assist: 1, interval: .15 },
-  falcon: { cruise: 50, boost: 246, turn: 1, assist: 1, interval: .17 }
-};
 
 // Presentation only: never feed these offsets back into steering or weapon aim.
 export function createFlightFeedback(reducedMotion = false) {
@@ -78,13 +76,13 @@ export function createFlightFeedback(reducedMotion = false) {
   return feedback;
 }
 
-export async function startFlightTest(surface, isCurrent, immersive, difficulty, carrierVariant, fighterVariant, run, audio) {
+export async function startFlightTest(surface, isCurrent, immersive, difficulty, carrierVariant, fighterVariant, run, audio, previewShip) {
   const profile = FLIGHT_PROFILES[fighterVariant] ?? FLIGHT_PROFILES.jedi;
   const falcon = fighterVariant === "falcon";
   const laserCue = falcon ? "falconLaser" : fighterVariant === "rebel" ? "laser" : "jediLaser";
   const canvas = surface.querySelector("canvas");
   const tuning = getDifficulty(difficulty);
-  const playerFighter = await loadPlayerFighter(fighterVariant);
+  const playerFighter = previewShip ?? loadPlayerFighter(fighterVariant);
   if (!isCurrent()) {
     disposeFlightMaterials(playerFighter);
     return;
@@ -110,7 +108,7 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
     .map((name) => playerFighter.getObjectByName(name));
   const find = (name) => surface.querySelector(`[data-sf3-${name}]`);
   const hud = Object.fromEntries(["shield", "stage", "kills", "contacts", "allies", "wingmen", "wing-skill", "range", "speed", "callout", "reticle", "target", "edge", "heading",
-    "detail", "overlay", "preferences", "resume", "reset", "next", "pause", "lock", "lock-status", "lock-meter", "torpedo",
+    "dialog", "recap", "detail", "overlay", "preferences", "resume", "reset", "next", "pause", "lock", "lock-status", "lock-meter", "torpedo",
     "score", "result-score", "score-breakdown", "score-form", "save-status",
     "maneuver", "maneuver-label", "maneuver-status", "level", "kills-label"].map((name) => [name, find(name)]));
   const events = new AbortController();
@@ -205,6 +203,8 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
     setText(hud.heading, title);
     setText(hud.detail, detail);
     hud.overlay.hidden = false;
+    hud.dialog.classList.remove("is-victory");
+    hud.recap.hidden = true;
     hud.resume.hidden = !canResume;
     hud.preferences.hidden = !canResume;
     hud.reset.hidden = !canReset;
@@ -213,12 +213,20 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
     hud.pause.disabled = true;
     if (canResume) hud.resume.focus({ preventScroll: true });
     else if (canReset) hud.reset.focus({ preventScroll: true });
+    hud.dialog.scrollTop = 0;
   }
 
   function showResult(result) {
     const signed = (points) => points > 0 ? `+${points.toLocaleString()}` : points < 0 ? `−${(-points).toLocaleString()}` : "0";
-    const elapsed = `${Math.floor(result.elapsed / 60)}:${String(result.elapsed % 60).padStart(2, "0")}`;
-    const rows = run.stages.slice(0, level - 1).map((score, i) => [`Stage ${i + 1} total`, score.toLocaleString()]);
+    const clock = seconds => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+    const elapsed = clock(result.elapsed);
+    if (result.cleared && run.finished) {
+      hud.dialog.classList.add("is-victory");
+      const sum = field => run.results.reduce((total, stage) => total + stage[field], 0);
+      hud.recap.textContent = `${clock(sum("elapsed"))} flown · ${sum("fighters")} fighters · ${sum("hits")} hits taken`;
+      hud.recap.hidden = false;
+    }
+    const rows = run.stages.slice(0, level - 1).map((score, i) => [`${i + 1} · ${MISSIONS[i].name}`, score.toLocaleString()]);
     rows.push(
       [result.cleared ? "Objective cleared" : "Objective not cleared", signed(result.clearPoints)],
       [`Speed bonus · ${elapsed}`, signed(result.speedPoints)],
@@ -764,12 +772,11 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
         stopLoop();
         audio?.start();
         playCue("clear");
-        describe(trench ? "Mission complete" : `Stage ${level} complete`,
-          trench ? "The Death Star is destroyed. Your fighter cleared the blast."
-            : hoth ? "All four walkers are down. Next: destroy the exhaust port on the Death Star."
-              : battle ? "Next objective: Rally at Hoth and defend the snow bases." : `${carrier.name} destroyed. Ready for the next jump?`, false, true);
-        hud.next.textContent = trench ? "Return to briefing" : `Jump to Stage ${level + 1}`;
-        hud.next.dataset.level = trench ? "brief" : hoth ? "trench" : battle ? "hoth" : "longbow";
+        const next = MISSIONS[level];
+        describe(trench ? (run.ranked ? "Campaign complete" : "Practice complete") : MISSIONS[level - 1].name + " cleared",
+          next ? `Next: ${next.name} · ${next.objective}` : "The Death Star is destroyed. Your fighter cleared the blast.", false, true);
+        hud.next.textContent = next ? `Jump to Stage ${level + 1} »` : "Return to hangar";
+        hud.next.dataset.level = next?.id ?? "brief";
         hud.next.hidden = Boolean(trench && run.ranked);
         if (!hud.next.hidden) hud.next.focus({ preventScroll: true });
         showResult(result);

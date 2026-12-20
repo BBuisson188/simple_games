@@ -2334,83 +2334,281 @@ select {
 
 .arcade-offline button { min-height: 44px; }
 
-.sf3-cover {
-  display: grid;
-  align-content: space-between;
-  justify-items: start;
-  min-height: clamp(235px, 39vw, 390px);
-  padding: clamp(17px, 4vw, 37px);
-  border-radius: 15px 15px 0 0;
-  background:
-    linear-gradient(0deg, #0a1527, #0a152730 62%),
-    url("./assets/menu/starfighter-3d.jpg") center 53% / cover;
+body.sf3-active {
+  color-scheme: dark;
+  background: radial-gradient(ellipse at 22% 46%, #103964 0, transparent 50%),
+    radial-gradient(ellipse at 97% 5%, #182b49, transparent 50%), #040b19;
 }
-
-.sf3-cover h2 {
-  margin: 0;
-  font-size: clamp(2.9rem, 9.5vw, 5.8rem);
-  font-weight: 900;
-  letter-spacing: -0.072em;
-  line-height: 0.97;
-  text-shadow: 0 4px 25px #051121;
+.sf3-active .app-frame {
+  width: min(100%, 1200px);
+  padding-inline: max(4vw, env(safe-area-inset-left)) max(4vw, env(safe-area-inset-right));
 }
-
-.sf3-intro {
-  padding: clamp(18px, 4vw, 32px);
+.sf3-active .top-bar { display: none; }
+.sf3-active .sf3-panel {
+  --blue: #78deff;
+  --gold: #ffbd65;
+  background: none;
+  border: 0;
+  box-shadow: none;
 }
-
-.sf3-intro h3 {
-  font-size: 1.34rem;
-}
-
-.sf3-intro p {
-  margin-bottom: 10px;
-}
-
-.sf3-controls-copy,
-.sf3-status {
-  color: var(--sf3-muted);
-  font-size: 0.86rem;
-}
-
-.sf3-start-row,
-.sf3-hud-actions,
-.sf3-readouts {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 7px;
-}
-
-.sf3-difficulty {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-weight: 720;
-}
-
-.sf3-intro [data-sf3-difficulty-help] { margin: 9px 0 0; }
-
-.sf3-leaderboard {
-  max-width: 500px;
-  margin-top: 18px;
-  padding: 0 14px;
-  border: 1px solid var(--sf3-line);
-  border-radius: 10px;
-  background: #111e32;
-}
-
-.sf3-leaderboard summary {
+.sf3-brief { font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif; }
+.sf3-brief button, .sf3-brief summary { cursor: pointer; touch-action: manipulation; }
+.sf3-brief button:not(.sf3-button) {
+  border: 1px solid transparent;
+  border-radius: 8px;
   min-height: 44px;
-  padding-block: 12px;
-  font-weight: 800;
-  cursor: pointer;
+  background: none;
+  color: #bbcee4;
+  font-weight: 650;
 }
-
-.sf3-leaderboard h4 { margin: 0 0 5px; }
-.sf3-leaderboard ol { padding-inline-start: 1.6em; }
-.sf3-leaderboard ol:empty { display: none; }
-.sf3-leaderboard li { padding: 3px 0; overflow-wrap: anywhere; }
+.sf3-brief :focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
+.sf3-nav, .sf3-bay-head, .sf3-tools { display: flex; align-items: center; justify-content: space-between; }
+.sf3-nav {
+  padding-bottom: clamp(10px, 2vh, 24px);
+  border-bottom: 1px solid #7bc9ff33;
+}
+.sf3-nav button { padding: 0 8px; font-size: .92rem; }
+.sf3-back span { font-size: 1.35em; margin-right: .26em; }
+.sf3-nav h2 {
+  margin: 0;
+  font: italic 950 clamp(1.5rem, 3.1vw, 2.5rem)/1 "Arial Black", "Helvetica Neue", sans-serif;
+  letter-spacing: -.055em;
+  text-transform: uppercase;
+  color: #f4f9ff;
+}
+.sf3-nav h2 em { color: var(--gold); }
+.sf3-sound::before, .sf3-spin::before {
+  content: "";
+  display: inline-block;
+  width: .52em;
+  height: .52em;
+  margin-right: .6em;
+  border-radius: 50%;
+  background: #627895;
+  vertical-align: .1em;
+}
+:is(.sf3-sound,.sf3-spin)[aria-pressed="true"]::before { background: #68ecd7; box-shadow: 0 0 9px #60ffddaa; }
+.sf3-console {
+  display: grid;
+  grid-template-columns: minmax(0, 1.46fr) minmax(320px, 1fr);
+  align-items: center;
+  gap: clamp(20px, 4vw, 56px);
+  padding-block: clamp(14px, 4vh, 44px);
+}
+.sf3-kicker, .sf3-stats dt {
+  color: var(--blue);
+  font-size: .73rem;
+  font-weight: 800;
+  letter-spacing: .16em;
+  text-transform: uppercase;
+}
+.sf3-bay { min-width: 0; }
+.sf3-bay-head { padding: 0 4px; }
+.sf3-bay-head b { color: #829fbf; font-variant-numeric: tabular-nums; padding-left: 6px; }
+.sf3-spin { font-size: .8rem; }
+.sf3-platform {
+  isolation: isolate;
+  position: relative;
+  height: clamp(215px, min(41vh,32vw), 390px);
+  background: radial-gradient(ellipse at 50% 63%, #418fe154, transparent 68%);
+}
+.sf3-platform::before, .sf3-scape::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at 25px 20px, #d1efff 0.7px, transparent 1.4px) 0 0 / 167px 113px,
+    radial-gradient(circle at 4px 4px, #9dbeeb 0.6px, transparent 1px) 0 0 / 61px 73px,
+    radial-gradient(circle at 14px 2px, #a1d8ff 0.7px, transparent 1px) 0 0 / 87px 57px;
+  opacity: .55;
+}
+.sf3-platform::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  left: 13%;
+  right: 13%;
+  top: 65%;
+  height: 27%;
+  background: radial-gradient(ellipse, #040a1873 20%, #469aed28 64%, #80dbff66 65%, transparent 66%);
+  box-shadow: 0 0 16px #75d7ff26, inset 0 0 26px #64c6ff21, 0 0 0 7px #5fa1ee12;
+  border: 1px solid #61cbff73;
+  border-radius: 50%;
+}
+.sf3-turntable { position: absolute; inset: 0; display: grid; place-items: center; }
+.sf3-turntable canvas { width: 100%; height: 100%; touch-action: pan-y; cursor: grab; }
+.sf3-turntable canvas:active { cursor: grabbing; }
+.sf3-options, .sf3-stats { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; }
+.sf3-options { gap: 6px; font-size: .89rem; }
+.sf3-brief .sf3-options button {
+  border-color: #88b7e338;
+  background-color: #0e2036bd;
+  padding: 8px 2px;
+}
+.sf3-brief .sf3-options button[aria-pressed="true"] {
+  color: #e2f9ff;
+  border-color: var(--blue);
+  background: linear-gradient(160deg,#205478,#13314c);
+  box-shadow: inset 0 -2px var(--blue);
+}
+.sf3-fighters svg {
+  display: block;
+  width: 40px;
+  height: 30px;
+  margin: 0 auto 4px;
+  fill: currentColor;
+  stroke: #0d2438;
+  stroke-width: 1.4;
+}
+.sf3-fighters button[aria-pressed="true"] svg { color: var(--blue); }
+.sf3-stats { margin: 21px 0 14px; }
+.sf3-stats div { text-align: center; border-left: 1px solid #90bfe333; }
+.sf3-stats div:first-child { border: 0; }
+.sf3-stats dt { color: var(--sf3-muted); font-size: .66rem; letter-spacing: .1em; }
+.sf3-stats dd { margin: 4px 0 0; font-weight: 720; font-size: clamp(.96rem, 1.6vw, 1.19rem); }
+.sf3-move { margin: 0; color: #b4c9de; font-size: .9rem; line-height: 1.45; min-height: 2.9em; text-align: center; }
+.sf3-move strong { color: var(--gold); margin-right: 5px; }
+.sf3-launch {
+  --inset: clamp(16px, 2.2vw, 28px);
+  background: linear-gradient(155deg, #142b46, #0a162a 68%);
+  border: 1px solid #39506b;
+  border-radius: 18px;
+  padding: var(--inset);
+  box-shadow: 0 20px 45px #0003;
+  min-width: 0;
+}
+.sf3-modes { font-size: .98rem; margin-bottom: 16px; }
+.sf3-brief .sf3-modes button { background: #091526; }
+.sf3-scape {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  margin-inline: calc(-1 * var(--inset));
+  min-height: clamp(100px, 15vh, 156px);
+  background: linear-gradient(145deg, #091425, #174579);
+  display: grid;
+  align-content: end;
+  gap: 6px;
+  padding: 18px var(--inset);
+}
+.sf3-scape::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(0deg,#081323ed,transparent 85%),linear-gradient(90deg,#05152dbb,transparent 90%);
+}
+.sf3-horizon {
+  z-index: -2;
+  position: absolute;
+  width: 70%;
+  aspect-ratio: 1;
+  right: -9%;
+  top: 18%;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 76%,#061223 30%,#155674 58%,#4c998c 66%,#c5f6ff 73%);
+  box-shadow: 0 -2px 4px #fff, 0 -6px 28px #4fbaff, inset 0 10px 25px #86eeff;
+}
+.sf3-scape[data-sf3-scape="longbow"] { background: url("./assets/menu/starfighter-3d.jpg") center 54% / 116% auto; }
+.sf3-scape:not([data-sf3-scape="ironwake"]) .sf3-horizon { display: none; }
+.sf3-scape[data-sf3-scape="hoth"] { background: linear-gradient(#385d86,#d7efff 62%,#849dbd); }
+.sf3-scape[data-sf3-scape="hoth"] .sf3-horizon {
+  display: block;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(145deg, #315078 45%, #dcf2ff 46%, #53759c 75%);
+  border-radius: 0;
+  clip-path: polygon(0 65%,20% 42%,31% 62%,43% 34%,51% 47%,67% 11%,82% 54%,91% 38%,100% 64%,100% 100%,0 100%);
+}
+.sf3-scape[data-sf3-scape="trench"] { background: linear-gradient(155deg,#1a1b33,#60272a); }
+.sf3-scape[data-sf3-scape="trench"] .sf3-horizon {
+  display: block;
+  width: 56%;
+  right: 0;
+  background: radial-gradient(circle at 57% 20%, #050915 7%, #858ca6 7.6%, transparent 8%),
+    linear-gradient(transparent 48%, #081322 48% 51%,transparent 51%),
+    repeating-linear-gradient(#9097a933 0 3px,transparent 3px 9px),radial-gradient(circle at 20% 20%, #b4b0ab,#202335 48%);
+  box-shadow: 0 -4px 20px #ff8a4866;
+}
+.sf3-scape h3 { margin: 0; font-size: clamp(1.5rem, 2.5vw, 2rem); letter-spacing: -.04em; }
+.sf3-stage-select { margin-top: 12px; min-height: 44px; color: var(--sf3-ink); background: #122943; border-color: var(--sf3-line); }
+.sf3-objective { font-size: .95rem; line-height: 1.45; margin: 15px 0 20px; }
+.sf3-difficulty { margin: 9px 0; }
+.sf3-launch [data-sf3-difficulty-help], .sf3-ranking, .sf3-status {
+  color: #adc3d9;
+  font-size: .82rem;
+  line-height: 1.4;
+}
+.sf3-launch [data-sf3-difficulty-help] { min-height: 2.8em; margin: 0 0 12px; }
+.sf3-brief .sf3-start, .sf3-dialog .sf3-primary {
+  color: #251909;
+  background: linear-gradient(105deg, #ffd48a, #ffa341);
+  border-color: #ffca7c;
+}
+.sf3-brief .sf3-start { width: 100%; min-height: 54px; font-size: 1.08rem; }
+.sf3-start::after { content: " »"; margin-left: .25em; font-size: 1.2em; }
+.sf3-ranking { text-align: center; margin: 10px 0 0; }
+.sf3-tools { align-items: start; justify-content: start; flex-wrap: wrap; column-gap: 28px; border-top: 1px solid #7bc9ff33; padding: 7px 0; }
+.sf3-status { margin-left: auto; padding-block: 13px; }
+.sf3-tools summary { min-height: 44px; display: flex; align-items: center; gap: 9px; font-size: .91rem; font-weight: 700; }
+.sf3-tools summary::-webkit-details-marker { display: none; }
+.sf3-tools summary::after { content: "+"; color: var(--sf3-muted); }
+.sf3-tools details[open] summary::after { content: "−"; }
+.sf3-tools summary svg { width: 20px; height: 20px; stroke: var(--blue); stroke-width: 1.7; fill: none; }
+.sf3-tools details[open] { width: 100%; padding-bottom: 14px; border-bottom: 1px solid var(--sf3-line); }
+.sf3-tools p { color: #b6cce1; max-width: 70ch; line-height: 1.5; margin: 5px 0; }
+.sf3-tools h4 { margin: 6px 0; }
+.sf3-leaderboard ol { padding: 0; margin: 0; list-style: none; counter-reset: place; max-width: 560px; }
+.sf3-leaderboard li { display: flex; align-items: center; gap: 18px; padding: 10px; border-bottom: 1px solid #91cfff22; overflow-wrap: anywhere; }
+.sf3-leaderboard li::before { counter-increment: place; content: counter(place, decimal-leading-zero); color: var(--blue); }
+.sf3-leaderboard li:first-child::before { color: var(--gold); }
+.sf3-leaderboard li b { margin-left: auto; font-variant-numeric: tabular-nums; }
+.sf3-hud-actions, .sf3-readouts { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+@media (max-height: 590px) and (min-width: 630px) {
+  .sf3-active .app-frame { padding-block: 6px; }
+  .sf3-nav { padding-bottom: 3px; }
+  .sf3-console { padding-block: 6px; gap: 16px; align-items: start; grid-template-columns: 1.22fr minmax(290px,1fr); }
+  .sf3-platform { height: clamp(145px, 40vh, 215px); }
+  .sf3-launch { --inset: 12px; }
+  .sf3-scape { min-height: 52px; padding-block: 5px; gap: 1px; }
+  .sf3-scape h3 { font-size: 1.23rem; }
+  .sf3-stage-select { margin-top: 1px; }
+  .is-practice .sf3-scape { display: none; }
+  .sf3-launch [data-sf3-difficulty-help] { min-height: 0; font-size: .76rem; }
+  .sf3-launch > .sf3-kicker { display: none; }
+  .sf3-modes, .sf3-launch [data-sf3-difficulty-help] { margin-bottom: 5px; }
+  .sf3-objective, .sf3-stats { margin: 7px 0; }
+  .sf3-objective { font-size: .86rem; }
+  .sf3-move { font-size: .79rem; }
+  .sf3-difficulty { margin: 3px 0; }
+  .sf3-brief .sf3-start { min-height: 44px; }
+  .sf3-ranking { margin-top: 4px; }
+}
+@media (max-width: 629px), (min-height: 591px) and (max-width: 699px) {
+  .sf3-console { grid-template-columns: minmax(0,1fr); padding-top: 4px; gap: 12px; }
+  .sf3-nav { padding-bottom: 6px; }
+  .sf3-nav button { font-size: .8rem; padding: 0; }
+  .sf3-nav h2 { font-size: clamp(1.02rem, 4.8vw, 1.65rem); }
+  .sf3-platform { height: clamp(160px, 48vw, 250px); }
+  .sf3-stats { margin: 13px 0; }
+  .sf3-stats dt { font-size: .6rem; }
+  .sf3-move, .sf3-fighters { font-size: .81rem; }
+  .sf3-tools { column-gap: 12px; justify-content: space-between; }
+  .sf3-tools summary { gap: 5px; font-size: .8rem; }
+  .sf3-status { margin: auto; }
+  .sf3-launch { --inset: 12px; }
+  .sf3-scape { min-height: 67px; padding: 9px 12px; gap: 2px; }
+  .sf3-scape h3 { font-size: 1.27rem; }
+  .sf3-objective { margin: 8px 0; font-size: .87rem; }
+  .sf3-modes { margin-bottom: 8px; }
+  .sf3-launch [data-sf3-difficulty-help] { min-height: 0; margin-bottom: 8px; }
+  .is-practice .sf3-scape { display: none; }
+  .sf3-stage-select { margin-top: 0; }
+  .sf3-difficulty { margin: 4px 0; }
+  .sf3-brief .sf3-start { min-height: 46px; }
+  .sf3-ranking { margin-top: 6px; }
+}
 
 .sf3-button {
   min-height: 44px;
@@ -2804,7 +3002,30 @@ select {
   background: #111e32;
 }
 
-.sf3-dialog p { color: var(--sf3-muted); }
+.sf3-dialog .sf3-kicker { margin-bottom: 7px; }
+.sf3-dialog h3 { font-size: 1.45rem; letter-spacing: -.035em; }
+.sf3-dialog p { color: #b9cfe4; line-height: 1.38; font-size: .92rem; }
+.sf3-dialog.is-victory {
+  background: radial-gradient(ellipse at 80% 0%, #3f3940, transparent 48%), #101e30;
+  border-color: #dfad66;
+}
+.sf3-medal { display: none; }
+.is-victory .sf3-medal { display: block; width: 124px; color: var(--gold); margin: 0 auto 12px; }
+.is-victory :is(.sf3-kicker, h3, p, .sf3-recap) { text-align: center; }
+.sf3-dialog.is-victory h3 { color: var(--gold); }
+.sf3-recap {
+  margin: 10px 0;
+  padding: 10px;
+  border-block: 1px solid #c798564d;
+  font-size: .85rem;
+  color: #ffe3b6;
+}
+.sf3-dialog [data-sf3-next] { margin-right: 5px; }
+.sf3-dialog .sf3-score-form .sf3-primary {
+  color: var(--sf3-ink);
+  background: #1e4056;
+  border-color: #4993aa;
+}
 
 .sf3-preferences {
   display: grid;
@@ -2889,6 +3110,7 @@ select {
 
 @media (max-height: 440px) {
   .sf3-overlay { padding: 52px 12px 6px; }
+  .is-victory .sf3-medal { width: 80px; margin-bottom: 5px; }
   .sf3-dialog h3, .sf3-dialog p { margin-block: 0 5px; }
   .sf3-dialog { padding: 10px 14px; }
 }

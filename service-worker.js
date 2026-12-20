@@ -1,4 +1,4 @@
-const VERSION = "v111";
+const VERSION = "v112";
 const scope = new URL(self.registration.scope);
 const packPrefix = `mini-games-offline:${scope.pathname}:`;
 const CACHE_NAME = packPrefix + VERSION;
@@ -41,7 +41,7 @@ const APP_ASSETS = [
   "./assets/menu/starfighter.jpg",
   "./assets/menu/pine-ridge-run.jpg",
   ...[
-    "flight.js", "scene.js", "controls.js", "maneuvers.js", "patrol.js", "carrier.js", "carrier-view.js", "craft-geometry.js",
+    "flight.js", "briefing.js", "hangar.js", "scene.js", "controls.js", "maneuvers.js", "patrol.js", "carrier.js", "carrier-view.js", "craft-geometry.js",
     "fighter-view.js", "jump-view.js", "rebel-view.js", "falcon-view.js", "level-view.js", "aftermath.js", "fighter-wreck.js",
     "hoth.js", "hoth-base.js", "hoth-infantry.js", "trench.js",
     "fighter-finish.js", "jedi-view.js", "combat-view.js", "vendor/three.module.js", "vendor/three.core.js",
@@ -55,7 +55,7 @@ self.addEventListener("install", (event) => {
 
 const offlineURLs = APP_ASSETS.map((path) => new URL(path, scope).href);
 // The last unmarked pack predates the procedural Jedi Fighter.
-const legacyURLs = offlineURLs.filter(url => !/\/(fighter-finish|jedi-view|combat-view)\.js$/.test(url)).concat(
+const legacyURLs = offlineURLs.filter(url => !/\/(fighter-finish|jedi-view|combat-view|briefing|hangar)\.js$/.test(url)).concat(
   ["./assets/starfighter-3d/kestrel.glb", "./games/starfighter-3d/vendor/loaders/GLTFLoader.js",
     "./games/starfighter-3d/vendor/utils/SkeletonUtils.js"].map(path => new URL(path, scope).href)
 );
