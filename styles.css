@@ -2501,6 +2501,9 @@ select {
   pointer-events: auto;
 }
 
+.sf3-hide-stats .sf3-readouts { display: none; }
+.sf3-hide-stats .sf3-hud { justify-content: flex-end; }
+
 .sf3-flight:is(.is-hyperspace, .is-cinematic) :is(.sf3-readouts, .sf3-reticle, .sf3-touch) {
   visibility: hidden;
 }
@@ -2785,6 +2788,39 @@ select {
 
 .sf3-dialog p { color: var(--sf3-muted); }
 
+.sf3-preferences {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 12px 0 18px;
+}
+
+.sf3-preferences button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  text-align: left;
+  font-size: .85rem;
+}
+
+.sf3-preferences button::before {
+  content: "";
+  flex: 0 0 30px;
+  height: 18px;
+  border-radius: 12px;
+  background: radial-gradient(circle at 9px center, #edf6ff 6px, transparent 7px) #536e87;
+}
+
+.sf3-preferences [aria-pressed="true"] {
+  border-color: var(--sf3-accent);
+  background: #1c414f;
+}
+
+.sf3-preferences [aria-pressed="true"]::before {
+  background: radial-gradient(circle at 21px center, #102738 6px, transparent 7px) var(--sf3-accent);
+}
+
 .sf3-dialog [data-sf3-result-score] {
   margin: 5px 0 9px;
   color: var(--sf3-ink);
@@ -2846,4 +2882,44 @@ select {
   .sf3-hud-actions .sf3-button { padding-inline: 7px; font-size: 0.79rem; }
   .sf3-thumbs { gap: 5px; }
   .sf3-thumbs .sf3-button { min-width: 52px; padding-inline: 7px; }
+}
+
+/* Enlarge the actual hit areas. Steering already uses the measured pad width. */
+.sf3-large-controls .sf3-touch {
+  --pad: clamp(130px, 30vmin, 250px);
+  --fire: clamp(84px, 13vmin, 106px);
+}
+.sf3-large-controls .sf3-stick { width: var(--pad); }
+.sf3-large-controls .sf3-level {
+  bottom: calc(var(--pad) + 10px);
+  min-width: 114px;
+  min-height: 56px;
+}
+.sf3-large-controls .sf3-maneuver {
+  right: calc(var(--fire) + 8px);
+  bottom: calc(var(--fire) + 12px);
+  min-width: 139px;
+  min-height: 56px;
+}
+.sf3-large-controls .sf3-thumbs { gap: 10px; }
+.sf3-large-controls .sf3-thumbs .sf3-button {
+  min-width: var(--fire);
+  min-height: calc(var(--fire) - 14px);
+  font-size: 1.05rem;
+}
+.sf3-large-controls .sf3-thumbs .sf3-primary {
+  min-width: calc(var(--fire) + 20px);
+  min-height: var(--fire);
+  font-size: 1.2rem;
+}
+
+@media (max-width: 500px) {
+  .sf3-large-controls .sf3-touch { --pad: min(130px, 36vw); --fire: min(84px, 21vw); }
+  .sf3-large-controls .sf3-thumbs { gap: 6px; }
+  .sf3-large-controls .sf3-maneuver { right: 0; }
+  .sf3-large-controls .sf3-torpedo {
+    position: absolute;
+    right: 0;
+    bottom: calc(var(--fire) + 82px);
+  }
 }

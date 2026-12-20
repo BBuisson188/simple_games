@@ -18,6 +18,7 @@ export const TRENCH_AXIAL_RADIUS = (ENTRY_LIMIT_Z - OVERFLIGHT_Z) / 2;
 const BULKHEAD_FACE = EXHAUST_Z - 8;
 const HOOD_FRONT = EXHAUST_Z + 20;
 const DECK = 0;
+const WIDE_SHOT = 4.35;
 const UP = new THREE.Vector3(0, 1, 0);
 const FORWARD = new THREE.Vector3(0, 0, -1);
 
@@ -466,8 +467,9 @@ export function createTrench(scene, texture, tuningRate = 1, fire = texture) {
     }
     return true;
   }
-  function update(dt, ship, playerVelocity, fire, burst) {
+  function update(dt, ship, playerVelocity, fire, burst, cue) {
     if (phase === "crashing") {
+      if (crashAge < WIDE_SHOT && crashAge + dt >= WIDE_SHOT) cue?.("station");
       crashAge += dt;
       if (crashAge >= nextBoom && crashAge < 4.1) {
         const step = blastIndex++;
@@ -478,7 +480,7 @@ export function createTrench(scene, texture, tuningRate = 1, fire = texture) {
         burst(flarePoint, 66);
         nextBoom = crashAge + Math.max(.16, .46 - step * .033);
       }
-      if (crashAge<4.35) fireworks.draw(crashAge);
+      if (crashAge<WIDE_SHOT) fireworks.draw(crashAge);
       else fireworks.reset();
       if (crashAge >= 7) phase = "defeated";
       return;
@@ -526,9 +528,9 @@ export function createTrench(scene, texture, tuningRate = 1, fire = texture) {
   function draw(camera) {
     sweep.value=clock+crashAge;
     if (deck.visible) nearBays(camera.position.z);
-    if ((phase === "crashing" && crashAge >= 4.35) || phase === "defeated") {
+    if ((phase === "crashing" && crashAge >= WIDE_SHOT) || phase === "defeated") {
       deck.visible = false;
-      wide.draw(camera, crashAge - 4.35);
+      wide.draw(camera, crashAge - WIDE_SHOT);
     }
   }
   reset();

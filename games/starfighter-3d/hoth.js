@@ -173,15 +173,16 @@ function createDefense(scene, batteries, walkers, paint, lamps, effects, infantr
     shot.leg = leg;
     const end = kind==="walker" ? armorPoint(shot.to,object,leg) : object.position;
     shot.duration = Math.max(.22,from.distanceTo(end)/(kind==="rifle" ? 330 : 550));
-    cue?.("artillery",from,.72);
+    if (kind==="rifle") cue?.("rifle",from,.64);
+    else cue?.("artillery",from,.72);
   }
-  function rifle(unit,time) {
+  function rifle(unit,time,cue) {
     p.set(.27,.32,3.6).multiplyScalar(TROOP_SCALE).applyAxisAngle(up,unit.yaw).add(unit.position);
-    launch(p,unit.base,"rifle",time);
+    launch(p,unit.base,"rifle",time,cue);
   }
   function update(dt,time,ship,cue) {
     const active = walkers.filter(w=>w.fall<0);
-    if (active.length) infantry.fire(time,rifle);
+    if (active.length) infantry.fire(time,rifle,cue);
     for (const base of batteries) {
       if (base.destroyed) continue;
       if (base.burning !== null) {

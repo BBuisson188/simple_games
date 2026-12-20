@@ -105,13 +105,13 @@ export function createInfantry(scene,walkers,batteries,paint,snow,effects) {
     for (const troop of troops) troop.alive=true;
     advance(0);
   }
-  function fire(time,launch) {
+  function fire(time,launch,cue) {
     if (time<nextRifle) return;
     nextRifle=time+.57;
     for (let i=0;i<troops.length;i++) {
       const unit=troops[rifleIndex++%troops.length];
       if (!unit.alive) continue;
-      launch(unit,time);
+      launch(unit,time,cue);
       break;
     }
   }

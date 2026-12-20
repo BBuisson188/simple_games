@@ -682,9 +682,9 @@ test("trench guidance keeps the forward torpedo lane clear and the back and over
 
 test("station ruptures start at the port, switch to the wide shot and reset cleanly", () => {
   const scene = new Scene(), trench = createTrench(scene,fireTexture()), camera = new PerspectiveCamera();
-  const bursts = [];
+  const bursts = [], cues = [];
   const step = dt => {
-    trench.update(dt,null,null,assert.fail,point=>bursts.push(point.clone()));
+    trench.update(dt,null,null,assert.fail,point=>bursts.push(point.clone()),name=>cues.push(name));
     trench.draw(camera);
   };
   trench.start();
@@ -693,11 +693,14 @@ test("station ruptures start at the port, switch to the wide shot and reset clea
   assert.ok(bursts[0].equals(trench.subject));
   step(.5);
   assert.ok(bursts[1].y>0 && bursts[1].z>EXHAUST_Z);
+  assert.deepEqual(cues, []);
   step(4.5);
+  assert.deepEqual(cues, ["station"]);
   const fire=scene.getObjectsByProperty("name","Surface fire");
   assert.equal(fire.filter(mesh=>mesh.visible).length,1);
   assert.ok(fire.find(mesh=>mesh.visible).parent!==scene);
   step(2);
+  assert.deepEqual(cues, ["station"]);
   assert.equal(trench.phase,"defeated");
   trench.reset();
   assert.ok(fire.every(mesh=>!mesh.visible));
@@ -714,7 +717,7 @@ test("Hoth emits servo and footfall events from its moving legs and distant arti
     cues.add(kind);
   };
   for (let i = 0; i < 180; i++) battlefield.update(.05, player, speed, () => {}, () => {}, cue);
-  assert.deepEqual(cues, new Set(["servo", "step", "artillery", "artilleryImpact"]));
+  assert.deepEqual(cues, new Set(["servo", "step", "artillery", "artilleryImpact", "rifle"]));
 });
 
 for (const [difficulty, total] of [["rookie", 8], ["standard", 9], ["ace", 10]]) {
@@ -865,7 +868,7 @@ test("hyperspace exit widens at arrival and stays at the reveal position", () =>
   assert(Math.abs(trail.material.uniforms.exitBloom.value - .5) < 1e-10);
 });
 
-test("flight audio limits distant voices, stops cues on pause and remembers mute", () => {
+function audioRig() {
   const settings = new Map(), panners = [], active = new Set();
   let device;
   function parameter() {
@@ -874,8 +877,9 @@ test("flight audio limits distant voices, stops cues on pause and remembers mute
   }
   function node() {
     return {
-      gain: parameter(), frequency: parameter(), threshold: parameter(), ratio: parameter(), pan: parameter(),
-      connect() {}, disconnect() {},
+      gain: parameter(), frequency: parameter(), playbackRate: parameter(), threshold: parameter(), ratio: parameter(), pan: parameter(),
+      setPeriodicWave(wave) { this.wave = wave; },
+      connect(target) { this.target = target; }, disconnect() {},
       start() { active.add(this); },
       stop() { active.delete(this); }
     };
@@ -888,12 +892,22 @@ test("flight audio limits distant voices, stops cues on pause and remembers mute
     createOscillator() { return node(); }
     createBufferSource() { return node(); }
     createStereoPanner() { const pan = node(); panners.push(pan); return pan; }
-    createBuffer() { return { getChannelData: () => new Float32Array(128) }; }
+    createPeriodicWave(real, imaginary) { return imaginary; }
+    createBuffer(channels, frames, sampleRate) {
+      const data = new Float32Array(frames);
+      return { getChannelData: () => data, sampleRate };
+    }
     async resume() { this.state = "running"; }
     async close() { this.state = "closed"; }
   }
   const host = { AudioContext: Audio, localStorage: { getItem: (key) => settings.get(key), setItem: (key, value) => settings.set(key, value) } };
   const audio = createFlightAudio(host);
+  return { audio, host, active, panners, get device() { return device; } };
+}
+
+test("flight audio limits distant voices, stops cues on pause and remembers mute", () => {
+  const rig = audioRig();
+  const { audio, host, active, panners } = rig;
   assert.equal(audio.play("laser"), false);
   audio.start();
   audio.listen(new PerspectiveCamera());
@@ -911,5 +925,58 @@ test("flight audio limits distant voices, stops cues on pause and remembers mute
   assert(!audio.play("laser"));
   assert(!createFlightAudio(host).enabled);
   audio.dispose();
-  assert.equal(device.state, "closed");
+  assert.equal(rig.device.state, "closed");
+});
+
+test("each cockpit has distinct idle, boost and guns; the same two loops carry every stage", () => {
+  const { audio, active } = audioRig();
+  audio.start();
+  const [engine, wind] = active;
+  const pitches = new Set(), shots = new Set(), boosts = new Set();
+  for (const fighter of ["jedi", "rebel", "falcon"]) {
+    audio.start();
+    audio.flight({ fighter, speed: 55 });
+    const idle = engine.frequency.value;
+    pitches.add(idle);
+    assert(engine.target.target.gain.value > 0);
+    assert.equal(wind.target.target.gain.value, 0);
+    for (let i = 0; i < 100; i++) audio.flight({ fighter, boosting: true, speed: 135, thrust: 1, trench: 1 });
+    assert(engine.frequency.value > idle);
+    assert(wind.target.target.gain.value > .2);
+    assert.equal(active.size, 3);
+    boosts.add([...active].at(-1).buffer);
+    const gun = fighter === "rebel" ? "laser" : fighter + "Laser";
+    assert(audio.play(gun));
+    const shot = [...active].at(-1).buffer;
+    shots.add(shot);
+    assert(audio.play(gun));
+    assert.equal([...active].at(-1).buffer, shot);
+    audio.stop();
+    assert.equal(active.size, 2);
+    assert.equal(engine.target.target.gain.value, 0);
+    assert.equal(wind.target.target.gain.value, 0);
+  }
+  assert.deepEqual([pitches.size, shots.size, boosts.size], [3,3,3]);
+  audio.dispose();
+});
+
+test("ambient fire cannot exhaust feedback slots and each layered cue uses one mono source", () => {
+  const { audio, active } = audioRig();
+  audio.start();
+  audio.listen(new PerspectiveCamera());
+  assert(!audio.play("rifle", new Vector3(0,0,300)));
+  for (let i = 0; i < 12; i++) assert(audio.play("fighterDown", new Vector3(30,0,0)));
+  assert(!audio.play("hostile", new Vector3()));
+  assert(!audio.play("artillery", new Vector3()));
+  for (const cue of ["track","lock","shieldDown","torpedo","station","wreck"]) assert(audio.play(cue));
+  assert.equal(active.size, 20);
+  assert(!audio.play("laser"));
+  for (const source of [...active].slice(2)) {
+    const samples = source.buffer.getChannelData(0);
+    assert.equal(source.buffer.sampleRate, 24000);
+    assert(samples.every(x => Number.isFinite(x) && Math.abs(x) <= 1));
+    assert(samples.some(x => Math.abs(x) > .05));
+    assert(Math.abs(samples.at(-1)) < .001);
+  }
+  audio.dispose();
 });

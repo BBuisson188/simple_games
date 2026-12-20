@@ -9,7 +9,7 @@ import { FIGHTER_NAMES } from "./fighter-view.js";
 import { createFlightScene, disposeFlightMaterials, loadPlayerFighter } from "./scene.js";
 import { createFlyaway } from "./aftermath.js";
 import { HYPER_EXIT } from "./level-view.js";
-import { EXHAUST_OPEN_DISTANCE, EXHAUST_RANGE, EXHAUST_Z, TRENCH_AXIAL_RADIUS, TRENCH_CENTER_Z, TRENCH_HEIGHT, TRENCH_START_Z, exhaustLockAngle } from "./trench.js";
+import { EXHAUST_OPEN_DISTANCE, EXHAUST_RANGE, EXHAUST_Z, TRENCH_AXIAL_RADIUS, TRENCH_CENTER_Z, TRENCH_HALF, TRENCH_HEIGHT, TRENCH_START_Z, exhaustLockAngle } from "./trench.js";
 
 const FORWARD = new THREE.Vector3(0, 0, -1);
 const UP = new THREE.Vector3(0, 1, 0);
@@ -29,6 +29,7 @@ export const FLIGHT_PROFILES = {
 export async function startFlightTest(surface, isCurrent, immersive, difficulty, carrierVariant, fighterVariant, run, audio) {
   const profile = FLIGHT_PROFILES[fighterVariant] ?? FLIGHT_PROFILES.jedi;
   const falcon = fighterVariant === "falcon";
+  const laserCue = falcon ? "falconLaser" : fighterVariant === "rebel" ? "laser" : "jediLaser";
   const canvas = surface.querySelector("canvas");
   const tuning = getDifficulty(difficulty);
   const playerFighter = await loadPlayerFighter(fighterVariant);
@@ -57,7 +58,7 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
     .map((name) => playerFighter.getObjectByName(name));
   const find = (name) => surface.querySelector(`[data-sf3-${name}]`);
   const hud = Object.fromEntries(["shield", "stage", "kills", "contacts", "allies", "wingmen", "wing-skill", "range", "speed", "callout", "reticle", "target", "edge", "heading",
-    "detail", "overlay", "resume", "reset", "next", "pause", "lock", "lock-status", "lock-meter", "torpedo",
+    "detail", "overlay", "preferences", "resume", "reset", "next", "pause", "lock", "lock-status", "lock-meter", "torpedo",
     "score", "result-score", "score-breakdown", "score-form", "save-status",
     "maneuver", "maneuver-label", "maneuver-status", "level", "kills-label"].map((name) => [name, find(name)]));
   const events = new AbortController();
@@ -123,6 +124,8 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
   let levelAge;
   let introSound;
   let arrivingJumps;
+  let closePasses;
+  const relativeVelocity = new THREE.Vector3();
   let chargingGuns;
   const LEVEL_TIME = 0.46;
   const playCue = (name, position, strength) => audio?.play(name, position, strength);
@@ -150,6 +153,7 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
     setText(hud.detail, detail);
     hud.overlay.hidden = false;
     hud.resume.hidden = !canResume;
+    hud.preferences.hidden = !canResume;
     hud.reset.hidden = !canReset;
     hud.next.hidden = true;
     hud["result-score"].hidden = hud["score-breakdown"].hidden = hud["score-form"].hidden = hud["save-status"].hidden = true;
@@ -220,6 +224,7 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
     introAge = battle ? 0 : 2;
     introSound = false;
     arrivingJumps = new WeakSet();
+    closePasses = new WeakSet();
     chargingGuns = new WeakSet();
     shields = tuning.shields;
     repairedShield = false;
@@ -337,7 +342,7 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
     if (cooldown > 0 || bolts.length > 30) return;
     cooldown = profile.interval;
     stageScore.fire();
-    playCue("laser");
+    playCue(laserCue);
     ship.updateMatrixWorld(true);
     for (const [index, socket] of sockets.entries()) {
       if (socket) socket.getWorldPosition(shotFrom);
@@ -394,11 +399,26 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
   }
 
   function syncCombatCues() {
-    for (const { jump } of patrol.enemies) {
+    for (const enemy of patrol.enemies) {
+      const { jump } = enemy;
       if (!jump.active) arrivingJumps.delete(jump);
       else if (!arrivingJumps.has(jump) && jump.age >= JUMP_SECONDS - .083) {
         arrivingJumps.add(jump);
         playCue("warp", jump.origin);
+      }
+      // Start the sweep just before closest approach, never for a slow tail.
+      if (!enemy.model.visible || ship.position.distanceToSquared(enemy.position) > 90 ** 2) {
+        closePasses.delete(enemy);
+      } else if (!closePasses.has(enemy)) {
+        relativeVelocity.subVectors(enemy.velocity, playerVelocity);
+        const rate2 = relativeVelocity.lengthSq();
+        if (rate2 < 52 ** 2) continue;
+        scratch.subVectors(enemy.position, ship.position);
+        const seconds = -scratch.dot(relativeVelocity) / rate2;
+        if (seconds >= 0 && seconds <= .19 && scratch.addScaledVector(relativeVelocity, seconds).lengthSq() < 52 ** 2) {
+          closePasses.add(enemy);
+          playCue("flyby", enemy.position);
+        }
       }
     }
     for (const gun of carrier.guns) {
@@ -523,9 +543,12 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
         && portHit < Math.min(nearestRock(range), carrier.distanceToHull(ray, range));
       lockHint = eligible ? (hoth ? `Locking · ${port.name}` : "Holding torpedo lock…") : trench ? "Shot blocked · Get inside the approach lights" : "Port blocked · Change your angle";
     }
-    const wasLocked = lockProgress === 1;
+    const previous = lockProgress;
     lockProgress = eligible ? Math.min(1, lockProgress + dt / tuning.lock) : 0;
-    if (!wasLocked && lockProgress === 1) playCue("lock");
+    if (previous < 1 && lockProgress === 1) playCue("lock");
+    else if (previous < .18 && lockProgress >= .18) audio?.play("track", null, 1, .84);
+    else if (previous < .54 && lockProgress >= .54) audio?.play("track");
+    else if (previous < .8 && lockProgress >= .8) audio?.play("track", null, 1, 1.16);
     if (lockProgress === 1) lockHint = hoth ? `${port.name} locked · Fire torpedo` : "Lock confirmed · Fire torpedo";
   }
 
@@ -910,7 +933,10 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
       update(dt*.5);
     } else update(dt);
     audio?.listen(camera);
-    audio?.flight({ boosting, speed, snowy: Boolean(hoth), flying: mode === "flying" && introAge >= 2 });
+    const wallRush = trench ? (1 - THREE.MathUtils.smoothstep(ship.position.y, 0, 40))
+      * (1 - THREE.MathUtils.smoothstep(Math.abs(ship.position.x), TRENCH_HALF, TRENCH_HALF + 20)) : 0;
+    audio?.flight({ fighter: fighterVariant, boosting, speed, thrust: (speed - profile.cruise) / (profile.boost - profile.cruise),
+      snowy: Boolean(hoth), trench: wallRush, flying: mode === "flying" && introAge >= 2 });
     updateHud();
     paint();
     if (mode === "flying" || mode === "cinematic" || mode === "wreck") frame = window.requestAnimationFrame(loop);

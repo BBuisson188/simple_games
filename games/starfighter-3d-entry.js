@@ -99,6 +99,10 @@ export function renderStarfighter3D() {
         <div class="sf3-dialog">
           <h3 data-sf3-heading>Launching fighter</h3>
           <p data-sf3-detail>Preparing the asteroid belt…</p>
+          <div class="sf3-preferences" data-sf3-preferences hidden>
+            <button class="sf3-button" type="button" data-sf3-option="large-controls" aria-pressed="false">Larger controls</button>
+            <button class="sf3-button" type="button" data-sf3-option="hide-stats" aria-pressed="false">Hide flight stats</button>
+          </div>
           <dl class="sf3-score-breakdown" data-sf3-score-breakdown aria-label="Score breakdown" hidden></dl>
           <p data-sf3-result-score hidden></p>
           <form class="sf3-score-form" data-sf3-score-form hidden>
@@ -187,6 +191,20 @@ export function mountStarfighter3D(panel) {
   const immersive = createImmersiveGameplay(surface, { orientation: "landscape" });
   const events = new AbortController();
   const options = { signal: events.signal };
+  for (const button of surface.querySelectorAll("[data-sf3-option]")) {
+    const name = button.dataset.sf3Option;
+    const key = "miniGames.starfighter3D." + name;
+    function apply(value) {
+      button.setAttribute("aria-pressed", String(value));
+      surface.classList.toggle("sf3-" + name, value);
+    }
+    try { apply(localStorage.getItem(key) === "on"); } catch { /* Start with the default layout. */ }
+    button.addEventListener("click", () => {
+      const value = button.getAttribute("aria-pressed") !== "true";
+      apply(value);
+      try { localStorage.setItem(key, value ? "on" : "off"); } catch { /* Session only. */ }
+    }, options);
+  }
   let disposed = false;
   let flightModule;
   let activeFlight;
@@ -288,6 +306,7 @@ export function mountStarfighter3D(panel) {
       : carrier.value === "hoth" ? "Defend the snow bases. Disable four walkers with torpedoes."
       : carrier.value === "longbow" ? "Preparing the fleet battle…" : "Preparing the asteroid belt…";
     find("resume").hidden = true;
+    find("preferences").hidden = true;
     find("reset").hidden = true;
     find("next").hidden = true;
     find("result-score").hidden = true;
