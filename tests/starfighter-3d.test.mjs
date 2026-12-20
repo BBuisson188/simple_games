@@ -872,13 +872,11 @@ function audioRig() {
   const settings = new Map(), panners = [], active = new Set();
   let device;
   function parameter() {
-    return { value: 0, setValueAtTime() {}, exponentialRampToValueAtTime() {},
-      setTargetAtTime(value) { this.value = value; } };
+    return { value: 0 };
   }
   function node() {
     return {
-      gain: parameter(), frequency: parameter(), playbackRate: parameter(), threshold: parameter(), ratio: parameter(), pan: parameter(),
-      setPeriodicWave(wave) { this.wave = wave; },
+      gain: parameter(), playbackRate: parameter(), threshold: parameter(), ratio: parameter(), pan: parameter(),
       connect(target) { this.target = target; }, disconnect() {},
       start() { active.add(this); },
       stop() { active.delete(this); }
@@ -888,11 +886,8 @@ function audioRig() {
     constructor() { device = this; this.currentTime = 0; this.sampleRate = 64; this.state = "suspended"; }
     createGain() { return node(); }
     createDynamicsCompressor() { return node(); }
-    createBiquadFilter() { return node(); }
-    createOscillator() { return node(); }
     createBufferSource() { return node(); }
     createStereoPanner() { const pan = node(); panners.push(pan); return pan; }
-    createPeriodicWave(real, imaginary) { return imaginary; }
     createBuffer(channels, frames, sampleRate) {
       const data = new Float32Array(frames);
       return { getChannelData: () => data, sampleRate };
@@ -911,14 +906,14 @@ test("flight audio limits distant voices, stops cues on pause and remembers mute
   assert.equal(audio.play("laser"), false);
   audio.start();
   audio.listen(new PerspectiveCamera());
-  assert.equal(active.size, 2); // Silent engine and wind loops.
+  assert.equal(active.size, 0);
   assert(audio.play("laser"));
   assert(!audio.play("step", new Vector3(0, 0, -1000)));
   assert(audio.play("step", new Vector3(150, 0, -50)));
   assert(panners.at(-1).pan.value > 0);
   assert(!audio.play("step", new Vector3(150, 0, -50)));
   audio.stop();
-  assert.equal(active.size, 2);
+  assert.equal(active.size, 0);
   assert(!audio.play("laser"));
   audio.start();
   audio.toggle();
@@ -928,23 +923,30 @@ test("flight audio limits distant voices, stops cues on pause and remembers mute
   assert.equal(rig.device.state, "closed");
 });
 
-test("each cockpit has distinct idle, boost and guns; the same two loops carry every stage", () => {
-  const { audio, active } = audioRig();
-  audio.start();
-  const [engine, wind] = active;
-  const pitches = new Set(), shots = new Set(), boosts = new Set();
+test("cruise is silent; boost plays once on press and once on release, even through a speed limit", () => {
+  const rig = audioRig();
+  const { audio, active } = rig;
+  const shots = new Set(), boosts = new Set(), releases = new Set();
   for (const fighter of ["jedi", "rebel", "falcon"]) {
     audio.start();
-    audio.flight({ fighter, speed: 55 });
-    const idle = engine.frequency.value;
-    pitches.add(idle);
-    assert(engine.target.target.gain.value > 0);
-    assert.equal(wind.target.target.gain.value, 0);
-    for (let i = 0; i < 100; i++) audio.flight({ fighter, boosting: true, speed: 135, thrust: 1, trench: 1 });
-    assert(engine.frequency.value > idle);
-    assert(wind.target.target.gain.value > .2);
-    assert.equal(active.size, 3);
-    boosts.add([...active].at(-1).buffer);
+    audio.flight({ fighter });
+    assert.equal(active.size, 0);
+    for (let i = 0; i < 300; i++) {
+      rig.device.currentTime += .05;
+      audio.flight({ fighter, boosting: i < 60 || i > 120, boostHeld: true });
+    }
+    assert.equal(active.size, 1);
+    boosts.add([...active][0].buffer);
+    for (let i = 0; i < 100; i++) {
+      rig.device.currentTime += .05;
+      audio.flight({ fighter });
+    }
+    assert.equal(active.size, 2);
+    releases.add([...active][1].buffer);
+    for (const source of active) {
+      assert(!source.loop);
+      assert(source.buffer.getChannelData(0).length < source.buffer.sampleRate);
+    }
     const gun = fighter === "rebel" ? "laser" : fighter + "Laser";
     assert(audio.play(gun));
     const shot = [...active].at(-1).buffer;
@@ -952,11 +954,37 @@ test("each cockpit has distinct idle, boost and guns; the same two loops carry e
     assert(audio.play(gun));
     assert.equal([...active].at(-1).buffer, shot);
     audio.stop();
-    assert.equal(active.size, 2);
-    assert.equal(engine.target.target.gain.value, 0);
-    assert.equal(wind.target.target.gain.value, 0);
+    assert.equal(active.size, 0);
   }
-  assert.deepEqual([pitches.size, shots.size, boosts.size], [3,3,3]);
+  assert.equal(new Set([...shots, ...boosts, ...releases]).size, 9);
+  audio.dispose();
+});
+
+test("turns and trench passes fade out without retriggering on holds or threshold jitter", () => {
+  const rig = audioRig();
+  const { audio, active } = rig;
+  audio.start();
+  audio.flight({ turn: .65, trench: .6 });
+  assert.equal(active.size, 0);
+  for (let i = 0; i < 300; i++) {
+    rig.device.currentTime += .05;
+    audio.flight({ turn: i % 2 ? .74 : 1, trench: i % 2 ? .7 : 1 });
+  }
+  assert.equal(active.size, 2);
+  for (const source of active) {
+    assert(!source.loop);
+    assert(source.buffer.getChannelData(0).length < source.buffer.sampleRate * source.playbackRate.value);
+  }
+  audio.flight({ turn: .1 });
+  audio.flight({ turn: .92 });
+  assert.equal(active.size, 3);
+  audio.flight({ turn: .92, trench: 1 });
+  assert.equal(active.size, 4);
+  audio.flight({ boosting: true });
+  audio.stop();
+  audio.start();
+  audio.flight();
+  assert.equal(active.size, 0);
   audio.dispose();
 });
 
@@ -969,9 +997,9 @@ test("ambient fire cannot exhaust feedback slots and each layered cue uses one m
   assert(!audio.play("hostile", new Vector3()));
   assert(!audio.play("artillery", new Vector3()));
   for (const cue of ["track","lock","shieldDown","torpedo","station","wreck"]) assert(audio.play(cue));
-  assert.equal(active.size, 20);
+  assert.equal(active.size, 18);
   assert(!audio.play("laser"));
-  for (const source of [...active].slice(2)) {
+  for (const source of active) {
     const samples = source.buffer.getChannelData(0);
     assert.equal(source.buffer.sampleRate, 24000);
     assert(samples.every(x => Number.isFinite(x) && Math.abs(x) <= 1));

@@ -771,6 +771,10 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
       }
     }
     boosting = boost && !turning && !escapeWarning && !aboveDeck;
+    const wallRush = trench ? (1 - THREE.MathUtils.smoothstep(ship.position.y, 0, 40))
+      * (1 - THREE.MathUtils.smoothstep(Math.abs(ship.position.x), TRENCH_HALF, TRENCH_HALF + 20)) : 0;
+    audio?.flight({ fighter: fighterVariant, boosting, boostHeld: boost,
+      turn: Math.hypot(yaw, pitch), trench: wallRush });
     speed = damp(speed, turning ? maneuver.speed : boosting ? profile.boost : profile.cruise, boosting ? 2.7 : 3.2, dt);
     if (turning) maneuver.velocity(playerVelocity,canonical,speed);
     else playerVelocity.copy(FORWARD).applyQuaternion(canonical).multiplyScalar(speed);
@@ -933,10 +937,6 @@ export async function startFlightTest(surface, isCurrent, immersive, difficulty,
       update(dt*.5);
     } else update(dt);
     audio?.listen(camera);
-    const wallRush = trench ? (1 - THREE.MathUtils.smoothstep(ship.position.y, 0, 40))
-      * (1 - THREE.MathUtils.smoothstep(Math.abs(ship.position.x), TRENCH_HALF, TRENCH_HALF + 20)) : 0;
-    audio?.flight({ fighter: fighterVariant, boosting, speed, thrust: (speed - profile.cruise) / (profile.boost - profile.cruise),
-      snowy: Boolean(hoth), trench: wallRush, flying: mode === "flying" && introAge >= 2 });
     updateHud();
     paint();
     if (mode === "flying" || mode === "cinematic" || mode === "wreck") frame = window.requestAnimationFrame(loop);

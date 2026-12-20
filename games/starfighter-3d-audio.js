@@ -76,6 +76,12 @@ const CUES = {
   rebelBoost: [rasp(106, 295, .33, .10, 0, .089), air(490, 1970, .43, .32, 0, .105), hum(141, 60, .27, .14)],
   falconBoost: [hum(131, 37, .55, .23), ring(71, 215, .63, .135, 0, .21),
     rumble(560, 1880, .57, .43, 0, .133), air(1490, 270, .47, .26, .21)],
+  jediRelease: [hum(618, 172, .30, .063, 0, .035), air(2140, 460, .33, .16)],
+  rebelRelease: [ring(271, 85, .32, .081, 0, .037), air(1660, 310, .39, .23)],
+  falconRelease: [hum(152, 48, .45, .13, 0, .04), rumble(1860, 260, .47, .33), air(1950, 390, .26, .17)],
+  bank: [air(390, 1470, .58, .21, 0, .23), hum(113, 178, .49, .069, 0, .21),
+    air(1470, 310, .43, .15, .225, .064)],
+  trenchPass: [air(460, 1920, .48, .22, 0, .22), air(1830, 315, .54, .23, .2, .085)],
   breakup: [hum(162, 38, .48, .23), air(3150, 250, .395, .42), rumble(2200, 115, .697, .56),
     ring(405, 95, .24, .11, .032), air(2400, 250, .37, .29, .117)],
   wreck: [hum(154, 34, .79, .32), air(3950, 330, .55, .45), rumble(2440, 121, 1.08, .61),
@@ -131,14 +137,10 @@ function synthesize(context, parts) {
   return buffer;
 }
 
-const ENGINES = {
-  jedi: { pitch: 139, lift: 113, volume: .037, thrust: .103, harmonics: [0, 1, .15, .23, .04, .12] },
-  rebel: { pitch: 86, lift: 81, volume: .054, thrust: .15, harmonics: [0, .85, .46, .33, .12, .21, .08, .11] },
-  falcon: { pitch: 48, lift: 47, volume: .069, thrust: .19, harmonics: [0, 1, .6, .58, .34, .13, .28, .12, .09] }
-};
 const SPACING = { hostile: .095, allied: .14, armor: .05, breakup: .115, artillery: .20, artilleryImpact: .22,
   servo: .16, step: .10, charge: .32, warp: .19, cannon: .15, rifle: .24, flyby: .68, track: .084,
-  jediBoost: .48, rebelBoost: .48, falconBoost: .7 };
+  jediBoost: .48, rebelBoost: .48, falconBoost: .7, jediRelease: .32, rebelRelease: .36, falconRelease: .46,
+  bank: 1.8, trenchPass: 2.5 };
 const RANGE = { warp: [220, 1100], controlApproach: [320, 1500], bossWarp: [320, 1500], step: [100, 440], servo: [70, 330],
   artillery: [180, 880], artilleryImpact: [165, 800], breakup: [230, 1100], torpedoImpact: [250, 1050],
   rifle: [55, 240], flyby: [47, 118] };
@@ -148,19 +150,9 @@ const VARY = new Set([...BACKGROUND, "laser", "jediLaser", "falconLaser", "hosti
 export function createFlightAudio(host = globalThis) {
   let enabled = true, active = false, disposed = false;
   try { enabled = host.localStorage?.getItem(PREF) !== "off"; } catch { /* Browser storage is optional. */ }
-  let context, master, noise, engine, wind, position, right;
-  let currentEngine, wasBoosting = false, variation = 0;
+  let context, master, position, right;
+  let boosting = false, banking = false, nearWalls = false, variation = 0;
   const voices = new Set(), recent = new Map(), buffers = new Map();
-
-  function loopBus(source, filter) {
-    const gain = context.createGain();
-    gain.gain.value = 0;
-    source.connect(filter);
-    filter.connect(gain);
-    gain.connect(master);
-    source.start();
-    return { source, filter, gain, level: 0, pitch: source.frequency?.value };
-  }
 
   function unlock() {
     if (!enabled || disposed) return;
@@ -176,25 +168,6 @@ export function createFlightAudio(host = globalThis) {
         limiter.ratio.value = 5;
         master.connect(limiter);
         limiter.connect(context.destination);
-        noise = context.createBuffer(1, Math.floor(context.sampleRate * 2), context.sampleRate);
-        const data = noise.getChannelData(0);
-        let seed = 48271;
-        for (let i = 0; i < data.length; i++) {
-          seed = (seed * 16807) % 2147483647;
-          data[i] = seed / 1073741824 - 1;
-        }
-        const hum = context.createOscillator(), engineFilter = context.createBiquadFilter();
-        hum.type = "sawtooth";
-        hum.frequency.value = 46;
-        engineFilter.type = "lowpass";
-        engineFilter.frequency.value = 245;
-        engine = loopBus(hum, engineFilter);
-        const air = context.createBufferSource(), airFilter = context.createBiquadFilter();
-        air.buffer = noise;
-        air.loop = true;
-        airFilter.type = "bandpass";
-        airFilter.frequency.value = 520;
-        wind = loopBus(air, airFilter);
       }
       if (context.state !== "running") void context.resume().catch(() => {});
     } catch {
@@ -202,25 +175,9 @@ export function createFlightAudio(host = globalThis) {
     }
   }
 
-  function setLoop(bus, level, pitch) {
-    if (!bus) return;
-    const now = context.currentTime;
-    if (level !== bus.level) {
-      bus.level = level;
-      bus.gain.gain.setTargetAtTime(level, now, level === 0 ? .035 : .09);
-    }
-    if (pitch !== undefined && pitch !== bus.pitch) {
-      bus.pitch = pitch;
-      bus.source.frequency?.setTargetAtTime(pitch, now, .08);
-      bus.filter.frequency.setTargetAtTime(bus === wind ? pitch : pitch * 5, now, .10);
-    }
-  }
-
   function stop() {
     active = false;
-    setLoop(engine, 0);
-    setLoop(wind, 0);
-    wasBoosting = false;
+    boosting = banking = nearWalls = false;
     for (const {source, release} of voices) {
       source.stop();
       release();
@@ -279,24 +236,29 @@ export function createFlightAudio(host = globalThis) {
     return true;
   }
 
-  function flight({ fighter = "jedi", boosting = false, speed = 0, thrust = 0, snowy = false, trench = 0, flying = true } = {}) {
-    if (!engine || !wind) return;
-    const live = enabled && active && flying;
-    const profile = ENGINES[fighter] ?? ENGINES.jedi;
-    if (live && profile !== currentEngine) {
-      const partials = new Float32Array(profile.harmonics);
-      engine.source.setPeriodicWave(context.createPeriodicWave(new Float32Array(partials.length), partials));
-      currentEngine = profile;
+  // One-shots only. Latch the actual press so automatic speed limits and
+  // special maneuvers can't restart the engine sound under a held thumb.
+  function flight({ fighter = "jedi", boosting: engaged = false, boostHeld = engaged, turn = 0, trench = 0 } = {}) {
+    if (!active) return;
+    if (engaged && !boosting) {
+      boosting = true;
+      play(fighter + "Boost");
+    } else if (!boostHeld && boosting) {
+      boosting = false;
+      play(fighter + "Release");
     }
-    if (live && boosting && !wasBoosting) play(fighter + "Boost");
-    wasBoosting = live && boosting;
-    // Quantize automation so a steady heading schedules no new audio work.
-    const power = Math.round(Math.max(0, Math.min(1, thrust)) * 20) / 20;
-    const rpm = profile.pitch + power * profile.lift;
-    setLoop(engine, live ? profile.volume + profile.thrust * power : 0, rpm);
-    const rush = Math.round(Math.min(1, trench * speed / 135) * 16) / 16;
-    const airLevel = (snowy ? .072 : 0) + power * .09 + rush * .17;
-    setLoop(wind, live ? airLevel : 0, 440 + 480 * power + 740 * rush);
+
+    // Require a return to gentler steering before another turn can sound.
+    if (turn < .4) banking = false;
+    if (turn >= .8 && !banking) {
+      banking = true;
+      if (!boostHeld) play("bank", null, .8, fighter === "falcon" ? .83 : fighter === "jedi" ? 1.18 : 1);
+    }
+    if (trench < .25) nearWalls = false;
+    if (trench > .75 && !nearWalls) {
+      nearWalls = true;
+      play("trenchPass", null, engaged ? 1 : .64);
+    }
   }
 
   return {
